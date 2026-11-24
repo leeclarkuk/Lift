@@ -191,6 +191,52 @@ func TestEngineCELHelpers(t *testing.T) {
 	}
 }
 
+func TestDirectHelpersIgnoreEscalation(t *testing.T) {
+	r := Rule{ID: "T", Title: "t", Severity: findings.High, Target: TargetDirect,
+		When: `can('list', 'secrets', 'prod') || canReach('ServiceAccount/ci/builder') || reaches.size() > 0`}
+	if got := strings.Join(evaluate(t, r), ","); got != "ServiceAccount/ci/builder" {
+		t.Errorf("direct = %s (bob only gets there by impersonation)", got)
+	}
+	r.Target = TargetEffective
+	if got := strings.Join(evaluate(t, r), ","); got != "ServiceAccount/ci/builder,User/bob" {
+		t.Errorf("effective = %s", got)
+	}
+}
+
+func TestNumericParams(t *testing.T) {
+	// YAML numbers are doubles; hops is an int.
+	rs, err := Parse([]byte(`rules: [{id: T, title: t, severity: low, when: "reaches.exists(x, x.hops <= params.maxHops)", params: {maxHops: 2}}]`), "f")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(evaluate(t, rs[0]), ","); got != "User/bob" {
+		t.Errorf("got %s", got)
+	}
+}
+
+func TestEmptyAggregatedRoleIsUsed(t *testing.T) {
+	r := Rule{ID: "T", Title: "t", Severity: findings.Info, Target: TargetRole, When: `role.aggregatedInto`,
+		Tests: []Test{{Manifests: `
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: piece, labels: {agg: "true"}}
+rules: []
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: whole}
+aggregationRule: {clusterRoleSelectors: [{matchLabels: {agg: "true"}}]}
+`, Expect: []string{"ClusterRole/piece"}}}}
+	r.normalize()
+	results, err := RunTests([]Rule{r})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !results[0].Passed {
+		t.Errorf("got %v", results[0].Got)
+	}
+}
+
 func TestEngineParamsAndGrants(t *testing.T) {
 	r := readSecrets(TargetDirect)
 	r.Scope = ScopeNamespace

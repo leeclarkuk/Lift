@@ -81,6 +81,11 @@ func newRulesTestCommand() *cobra.Command {
 		RunE: func(cmd *cobra.Command, args []string) error {
 			var rs []rules.Rule
 			if len(args) > 0 {
+				for _, name := range []string{"config", "rules", "disable"} {
+					if cmd.Flags().Changed(name) {
+						return fmt.Errorf("--%s applies only when no rule files are given", name)
+					}
+				}
 				var err error
 				if rs, err = rules.LoadPaths(args); err != nil {
 					return err

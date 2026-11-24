@@ -79,14 +79,18 @@ func (c *Config) RulePaths() []string {
 }
 
 // Apply turns the config's disables, severity and param overrides into the
-// final rule set. Unknown rule ids are errors, so typos are caught.
-func (c *Config) Apply(rs []rules.Rule) ([]rules.Rule, error) {
-	byID := map[string]int{}
-	for i, r := range rs {
-		byID[r.ID] = i
+// final rule set. Unknown rule ids are errors, so typos are caught; ids in
+// alsoKnown (rules a rule file already disabled) are not.
+func (c *Config) Apply(rs []rules.Rule, alsoKnown ...string) ([]rules.Rule, error) {
+	known := map[string]bool{}
+	for _, r := range rs {
+		known[r.ID] = true
+	}
+	for _, id := range alsoKnown {
+		known[id] = true
 	}
 	check := func(what, id string) error {
-		if _, ok := byID[id]; !ok {
+		if !known[id] {
 			return fmt.Errorf("config %s: unknown rule %s", what, id)
 		}
 		return nil

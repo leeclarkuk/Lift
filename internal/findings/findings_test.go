@@ -81,6 +81,30 @@ func TestSuppressions(t *testing.T) {
 	}
 }
 
+func TestSuppressionGlobCrossesSlashes(t *testing.T) {
+	f := Finding{RuleID: "LIFT-001", Target: "ServiceAccount/ci/builder"}
+	for _, target := range []string{"ServiceAccount/*", "*/ci/*", "ServiceAccount/ci/builde?"} {
+		if !(Suppression{Rule: "LIFT-*", Target: target}).Matches(f) {
+			t.Errorf("%s should match %s", target, f.Target)
+		}
+	}
+	if (Suppression{Rule: "*", Target: "User/*"}).Matches(f) {
+		t.Error("User/* must not match a service account")
+	}
+}
+
+func TestSuppressionExpiryUsesLocalDay(t *testing.T) {
+	la := time.FixedZone("UTC-7", -7*3600)
+	s := Suppression{Rule: "*", Reason: "r", Expires: "2027-03-31"}
+	// 17:30 local on the expiry day is already April 1 in UTC.
+	if s.expired(time.Date(2027, 3, 31, 17, 30, 0, 0, la)) {
+		t.Error("still valid on the local expiry day")
+	}
+	if !s.expired(time.Date(2027, 4, 1, 0, 0, 0, 0, la)) {
+		t.Error("expired from local midnight after the expiry day")
+	}
+}
+
 func TestSuppressionValidate(t *testing.T) {
 	bad := []Suppression{
 		{Target: "x", Reason: "r"},

@@ -122,7 +122,8 @@ func (f Finding) Counts() bool {
 }
 
 // Suppression silences matching findings. Rule, Target and Namespace are
-// shell-style globs ("*" matches anything; empty also matches anything).
+// shell-style globs in which "*" also matches "/", so
+// "ServiceAccount/*" covers every service account. Empty matches anything.
 type Suppression struct {
 	Rule      string `json:"rule"`
 	Target    string `json:"target,omitempty"`
@@ -157,7 +158,9 @@ func globMatch(pattern, s string) bool {
 	if pattern == "" || pattern == "*" {
 		return true
 	}
-	ok, _ := path.Match(pattern, s)
+	// path.Match stops "*" at "/"; hide the slashes so it does not.
+	hide := func(v string) string { return strings.ReplaceAll(v, "/", "\x00") }
+	ok, _ := path.Match(hide(pattern), hide(s))
 	return ok
 }
 
@@ -170,8 +173,8 @@ func (s Suppression) expired(now time.Time) bool {
 	if s.Expires == "" {
 		return false
 	}
-	t, err := time.Parse(time.DateOnly, s.Expires)
-	// Valid through the whole of the expiry day.
+	t, err := time.ParseInLocation(time.DateOnly, s.Expires, now.Location())
+	// Valid through the whole of the expiry day, in now's time zone.
 	return err == nil && !now.Before(t.AddDate(0, 0, 1))
 }
 

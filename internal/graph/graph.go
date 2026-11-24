@@ -83,11 +83,6 @@ func Build(snap *model.Snapshot) *Graph {
 	}
 	for key := range g.roles {
 		g.rules[key] = g.resolveRules(key, map[string]bool{})
-		for _, sr := range g.rules[key] {
-			if sr.from != "" {
-				g.aggregated[sr.from] = true
-			}
-		}
 	}
 
 	nsSet := map[string]bool{}
@@ -227,6 +222,9 @@ func (g *Graph) resolveRules(key string, visiting map[string]bool) []sourcedRule
 	}
 	sort.Strings(keys)
 	for _, k := range keys {
+		// Marked here, not from the rules returned, so a piece with no
+		// rules of its own still counts as aggregated.
+		g.aggregated[k] = true
 		for _, sr := range g.resolveRules(k, visiting) {
 			if sr.from == "" {
 				sr.from = k

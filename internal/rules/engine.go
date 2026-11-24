@@ -22,7 +22,9 @@ const maxPaths = 3
 var celVars = []string{"subject", "scope", "grants", "escalated", "reaches", "workloads", "role", "rule", "binding", "params"}
 
 func newEnv() (*cel.Env, error) {
-	opts := []cel.EnvOption{}
+	// Numbers in YAML params decode as doubles; let them compare with
+	// the engine's integer values (hops, bindings).
+	opts := []cel.EnvOption{cel.CrossTypeNumericComparisons(true)}
 	for _, v := range celVars {
 		opts = append(opts, cel.Variable(v, cel.DynType))
 	}
@@ -295,15 +297,17 @@ func evalSubjects(r *compiled, g *graph.Graph) ([]findings.Finding, error) {
 			continue
 		}
 		eff := g.Effective(id)
-		grants := eff.Grants
 		if r.Target == TargetDirect {
-			grants = nil
+			// can(), canReach() and reaches see plain RBAC grants only.
+			direct := &graph.Effective{Subject: eff.Subject}
 			for _, gr := range eff.Grants {
 				if !gr.Path.Escalated() {
-					grants = append(grants, gr)
+					direct.Grants = append(direct.Grants, gr)
 				}
 			}
+			eff = direct
 		}
+		grants := eff.Grants
 
 		// Group the matching grants by scope.
 		type candidate struct {

@@ -50,13 +50,24 @@ func (f *ruleFlags) load() (*config.Config, *rules.Engine, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	rs, err := cfg.Apply(rules.Merge(builtin, extra))
+	// Every id defined anywhere, including rules an overlay disabled, so
+	// disabling an already-disabled rule is not an error.
+	var all []string
+	known := map[string]bool{}
+	for _, r := range append(append([]rules.Rule{}, builtin...), extra...) {
+		all = append(all, r.ID)
+		known[r.ID] = true
+	}
+	rs, err := cfg.Apply(rules.Merge(builtin, extra), all...)
 	if err != nil {
 		return nil, nil, err
 	}
 	if len(f.disable) > 0 {
 		off := map[string]bool{}
 		for _, id := range f.disable {
+			if !known[id] {
+				return nil, nil, fmt.Errorf("--disable: unknown rule %s", id)
+			}
 			off[id] = true
 		}
 		kept := rs[:0]
@@ -64,10 +75,6 @@ func (f *ruleFlags) load() (*config.Config, *rules.Engine, error) {
 			if !off[r.ID] {
 				kept = append(kept, r)
 			}
-			delete(off, r.ID)
-		}
-		for id := range off {
-			return nil, nil, fmt.Errorf("--disable: unknown rule %s", id)
 		}
 		rs = kept
 	}
@@ -132,6 +139,9 @@ func newScanCommand() *cobra.Command {
 			fs, err := engine.Evaluate(graph.Build(snap))
 			if err != nil {
 				return err
+			}
+			if fs == nil {
+				fs = []findings.Finding{} // "findings": [] in JSON, not null
 			}
 			report := scanReport{Cluster: snap.Cluster, Findings: fs, Warnings: snap.Warnings}
 			report.Warnings = append(report.Warnings, findings.Apply(fs, cfg.Suppressions, time.Now())...)

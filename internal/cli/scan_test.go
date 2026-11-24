@@ -170,6 +170,33 @@ func TestScanConfigErrors(t *testing.T) {
 	if _, _, err := run(t, "scan", "-f", scanFixture, "--disable", "NOPE"); err == nil {
 		t.Error("--disable with unknown id should fail")
 	}
+
+	// Disabling a rule twice, or one a rule file already disabled, is fine.
+	off := filepath.Join(dir, "off.yaml")
+	if err := os.WriteFile(off, []byte("rules: [{id: LIFT-035, disabled: true}]\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	twice := filepath.Join(dir, "twice.yaml")
+	if err := os.WriteFile(twice, []byte("rules: [./off.yaml]\ndisable: [LIFT-035]\nseverity: {LIFT-035: low}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := run(t, "scan", "-f", scanFixture, "--config", twice, "--disable", "LIFT-035"); err != nil {
+		t.Errorf("already-disabled rule: %v", err)
+	}
+}
+
+func TestScanCleanJSONHasEmptyList(t *testing.T) {
+	clean := filepath.Join(t.TempDir(), "clean.yaml")
+	if err := os.WriteFile(clean, []byte("apiVersion: v1\nkind: Namespace\nmetadata: {name: quiet}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out, _, err := run(t, "scan", "-o", "json", "-f", clean)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, `"findings": []`) {
+		t.Errorf("findings should be an empty list:\n%s", out)
+	}
 }
 
 const customRules = `
@@ -215,6 +242,10 @@ func TestRulesCommands(t *testing.T) {
 	out, _, err = run(t, "rules", "test", failing)
 	if exitCode(err) != ExitError || !strings.Contains(out, "want: User/erin@dev") || !strings.Contains(out, "got:  User/dana@dev") {
 		t.Errorf("failing rules test: %v\n%s", err, out)
+	}
+
+	if _, _, err := run(t, "rules", "test", good, "--disable", "ORG-001"); err == nil {
+		t.Error("--disable with rule files should be rejected, not ignored")
 	}
 
 	out, _, err = run(t, "rules", "test")
