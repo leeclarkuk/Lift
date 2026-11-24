@@ -20,6 +20,52 @@ func run(t *testing.T, args ...string) (string, string, error) {
 	return out.String(), errOut.String(), err
 }
 
+// A converted Krane whitelist silences the findings it names in a scan.
+func TestKraneWhitelistSuppresses(t *testing.T) {
+	dir := t.TempDir()
+	wl := filepath.Join(dir, "whitelist.yaml")
+	if err := os.WriteFile(wl, []byte("rules:\n  global:\n    whitelist_subject_names: [dev-user]\n    whitelist_role_names: [imp-all]\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out, _, err := run(t, "krane", "whitelist", wl)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := filepath.Join(dir, ".lift.yaml")
+	if err := os.WriteFile(cfg, []byte(out), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out, _, err = run(t, "scan", "-f", "../../testdata/graph", "--config", cfg, "-o", "json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rep struct {
+		Findings []struct {
+			Target     string          `json:"target"`
+			Suppressed json.RawMessage `json:"suppressed"`
+		} `json:"findings"`
+	}
+	if err := json.Unmarshal([]byte(out), &rep); err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string]bool{}
+	for _, f := range rep.Findings {
+		named := f.Target == "User/dev-user" || f.Target == "ClusterRole/imp-all"
+		if named {
+			seen[f.Target] = true
+		}
+		if suppressed := len(f.Suppressed) > 0 && string(f.Suppressed) != "null"; suppressed != named {
+			t.Errorf("%s: suppressed = %v", f.Target, suppressed)
+		}
+	}
+	if len(seen) != 2 {
+		t.Errorf("the fixture should have findings for both: %v", seen)
+	}
+	if out, _, err := run(t, "krane", "rules"); err != nil || !strings.Contains(out, "risky-exec-pods") {
+		t.Errorf("krane rules: %v\n%s", err, out)
+	}
+}
+
 func TestSnapshotJSON(t *testing.T) {
 	out, _, err := run(t, "snapshot", "-o", "json", "-f", "../../testdata/ingest/multi.yaml")
 	if err != nil {
