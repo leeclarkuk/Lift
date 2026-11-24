@@ -29,7 +29,7 @@ func obj(apiVersion, kind, ns, name string, fields map[string]any) *unstructured
 func fakeCluster(objs ...runtime.Object) *dynamicfake.FakeDynamicClient {
 	lists := map[schema.GroupVersionResource]string{}
 	for _, r := range LiveResources {
-		lists[r.gvr] = r.kind + "List"
+		lists[r.GVR] = r.Kind + "List"
 	}
 	return dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), lists, objs...)
 }

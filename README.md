@@ -4,7 +4,7 @@ Kubernetes RBAC and effective-access analyser: a single Go binary that finds
 risky permissions and answers "who can *effectively* do X?" — including
 impersonation, escalate/bind, and pod-creation → service-account escalation.
 
-> Status: early development (phase 6 of 8: the dashboard).
+> Status: early development (phase 7 of 8: continuous mode).
 
 ## Build
 
@@ -206,8 +206,9 @@ The dashboard's JSON API is under `/api/v1/`: `overview`, `findings`
 (`?severity=&rule=&target=&namespace=&q=&suppressed=`), `subjects`,
 `subject?subject=sa/NS/NAME`, `roles`, `role?role=ClusterRole/NAME`,
 `who-can?verb=&resource=&namespace=`, `can?subject=&verb=&resource=`,
-`graph?subject=`, `rules`, and `POST refresh` (with an `X-Lift-Request`
-header). `/healthz` and `/readyz` are for probes.
+`graph?subject=`, `rules`, `history` (finding counts after each analysis),
+and `POST refresh` (with an `X-Lift-Request` header). `/healthz` and
+`/readyz` are for probes.
 
 ### Developing the UI
 
@@ -219,6 +220,103 @@ lift serve -f testdata/graph &          # the API, on :8080
 cd web && npm ci && npm run dev         # the UI with live reload, proxying /api
 make ui build ui-test                   # browser tests (Playwright) against bin/lift
 ```
+
+## Continuous mode
+
+`lift serve` can keep up with a cluster by itself and tell people when its
+risks change:
+
+```sh
+lift serve --context prod --watch --metrics-listen :9090 \
+  --history-file ./lift-history.json \
+  --slack-webhook-url-file ./slack-url --notify-min-severity high
+```
+
+- `--watch` follows the cluster with informers, as controllers do: Lift
+  lists everything once, then the API server streams changes. It analyses
+  again once the cluster has been quiet for `--debounce` (5s), or at most
+  `--max-delay` (1m) after a change, so a Helm upgrade or a rollout is
+  analysed once. Changes Lift doesn't read, such as a pod's status, are
+  ignored. It keeps only the fields it reads in memory.
+- `--refresh-interval 1h` reads the input and the rules again on a
+  schedule, for any input (files that a Git sync updates, for example).
+- Each analysis is compared with the one before. **Notifications** go only
+  to findings that are new or no longer reported, at or above
+  `--notify-min-severity` (medium). Starting Lift records what is there;
+  with `--history-file`, a restart carries on from the last analysis
+  instead, so what changed while Lift was down is announced, and nothing
+  twice. The dashboard's Overview draws the trend.
+
+### Notifications
+
+| Where | Setting |
+| --- | --- |
+| Slack | an incoming webhook: `--slack-webhook-url-file` (or `$LIFT_SLACK_WEBHOOK_URL`) |
+| Any HTTP endpoint | `--webhook-url` (or `$LIFT_WEBHOOK_URL`), signed with `--webhook-secret-file` (or `$LIFT_WEBHOOK_SECRET`) |
+
+Deliveries are tried 3 times, backing off, on errors and 5xx/429 answers.
+The webhook gets a JSON `POST`:
+
+```json
+{
+  "type": "findings.changed",
+  "cluster": "prod",
+  "at": "2026-11-24T10:15:00Z",
+  "new": [{"fingerprint": "…", "ruleID": "LIFT-001", "title": "Subject is effectively a cluster admin",
+           "severity": "critical", "target": "User/alice"}],
+  "resolved": [],
+  "dashboard": "https://lift.example.com"
+}
+```
+
+With a secret, `X-Lift-Signature-256` is `sha256=` and the hex
+HMAC-SHA256 of `X-Lift-Timestamp`, a `.`, and the body. Check it, and that
+the timestamp is recent:
+
+```python
+expected = hmac.new(secret, f"{timestamp}.".encode() + body, hashlib.sha256).hexdigest()
+ok = hmac.compare_digest("sha256=" + expected, signature) and abs(time.time() - int(timestamp)) < 300
+```
+
+### Metrics
+
+`--metrics-listen` serves Prometheus metrics at `/metrics` on an address of
+its own, **without authentication**: keep it off public networks.
+
+| Metric | |
+| --- | --- |
+| `lift_findings{rule,severity}` | findings of the latest analysis, not suppressed |
+| `lift_findings_suppressed{rule}` | suppressed findings |
+| `lift_finding_changes_total{change,severity}` | findings that appeared (`new`) or went away (`resolved`) |
+| `lift_analyses_total{result}` | analyses that succeeded or failed |
+| `lift_analysis_duration_seconds` | how long an analysis took |
+| `lift_analysis_last_success_timestamp_seconds` | when the last one succeeded |
+| `lift_watch_events_total{resource}`, `lift_watch_errors_total{resource}` | changes seen, and watches dropped |
+| `lift_notifications_total{notifier,result}` | deliveries |
+
+For example, alert on `increase(lift_finding_changes_total{change="new",severity="critical"}[10m]) > 0`,
+or on `time() - lift_analysis_last_success_timestamp_seconds > 3600`.
+
+### In the cluster: the Helm chart
+
+```sh
+helm install lift oci://ghcr.io/leeclarkuk/charts/lift -n lift --create-namespace \
+  --set clusterName=prod --set persistence.enabled=true
+kubectl -n lift port-forward svc/lift 8080:80    # then sign in with a Kubernetes token
+```
+
+The chart runs the distroless image `ghcr.io/leeclarkuk/lift` (also
+`docker build .` from source) as a non-root user, with a read-only root
+filesystem and no capabilities, in watch mode with metrics. Its ClusterRole
+only reads: RBAC objects, namespaces, service accounts and workloads — no
+secrets — plus, for Kubernetes sign-in, creating token and access reviews.
+A NetworkPolicy admits traffic only to the dashboard and metrics ports
+(`networkPolicy.dashboardFrom`, `networkPolicy.metricsFrom` narrow it), and
+`metrics.serviceMonitor.enabled` adds a Prometheus Operator ServiceMonitor.
+See [`charts/lift/values.yaml`](charts/lift/values.yaml) for sign-in
+(`auth.mode`: kubernetes, token or oidc), secrets, notifications,
+suppressions (`config`) and an Ingress. One replica runs, since a second
+would announce every change twice.
 
 ## CI
 

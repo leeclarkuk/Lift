@@ -59,18 +59,18 @@ func RESTConfig(o LiveOptions) (*rest.Config, string, error) {
 	return cfg, name, nil
 }
 
-// liveResource is a kind Lift reads from a cluster. RBAC kinds are
+// LiveResource is a kind Lift reads from a cluster. RBAC kinds are
 // required: without them the analysis would be silently incomplete.
-type liveResource struct {
-	gvr      schema.GroupVersionResource
-	kind     string
-	required bool
+type LiveResource struct {
+	GVR      schema.GroupVersionResource
+	Kind     string
+	Required bool
 }
 
 var rbacGV = schema.GroupVersion{Group: "rbac.authorization.k8s.io", Version: "v1"}
 
 // LiveResources are read in this order.
-var LiveResources = []liveResource{
+var LiveResources = []LiveResource{
 	{rbacGV.WithResource("clusterroles"), "ClusterRole", true},
 	{rbacGV.WithResource("roles"), "Role", true},
 	{rbacGV.WithResource("clusterrolebindings"), "ClusterRoleBinding", true},
@@ -100,51 +100,67 @@ func (b *Builder) AddLive(ctx context.Context, client dynamic.Interface, cluster
 		if err == nil {
 			continue
 		}
-		forbidden, missing := apierrors.IsForbidden(err), apierrors.IsNotFound(err)
-		switch {
-		case r.required && forbidden:
-			return fmt.Errorf("%s: cannot list %s: %w (Lift needs read access to all RBAC objects)", cluster, r.gvr.Resource, err)
-		case r.required:
-			return fmt.Errorf("%s: listing %s: %w", cluster, r.gvr.Resource, err)
-		case forbidden:
-			b.warnf("%s: not allowed to list %s; results ignore them", cluster, r.gvr.Resource)
-		case missing:
-			b.warnf("%s: %s are not served by this cluster; skipped", cluster, r.gvr.GroupResource())
-		default:
-			return fmt.Errorf("%s: listing %s: %w", cluster, r.gvr.Resource, err)
+		warning, err := r.ListError(cluster, err)
+		if err != nil {
+			return err
 		}
+		b.Warn(warning)
 	}
 	return nil
+}
+
+// ListError classifies an error listing r: a kind that is forbidden or not
+// served gives a warning, and the analysis goes on without it, unless it
+// is a required (RBAC) kind; anything else is an error.
+func (r LiveResource) ListError(cluster string, err error) (warning string, _ error) {
+	forbidden, missing := apierrors.IsForbidden(err), apierrors.IsNotFound(err)
+	switch {
+	case r.Required && forbidden:
+		return "", fmt.Errorf("%s: cannot list %s: %w (Lift needs read access to all RBAC objects)", cluster, r.GVR.Resource, err)
+	case r.Required:
+		return "", fmt.Errorf("%s: listing %s: %w", cluster, r.GVR.Resource, err)
+	case forbidden:
+		return fmt.Sprintf("%s: not allowed to list %s; results ignore them", cluster, r.GVR.Resource), nil
+	case missing:
+		return fmt.Sprintf("%s: %s are not served by this cluster; skipped", cluster, r.GVR.GroupResource()), nil
+	default:
+		return "", fmt.Errorf("%s: listing %s: %w", cluster, r.GVR.Resource, err)
+	}
 }
 
 // listRestarts bounds how often a list whose continue token expired is
 // started again.
 const listRestarts = 3
 
-func (b *Builder) addLiveResource(ctx context.Context, client dynamic.Interface, r liveResource, cluster string) error {
-	items, err := listAll(ctx, client, r.gvr)
+func (b *Builder) addLiveResource(ctx context.Context, client dynamic.Interface, r LiveResource, cluster string) error {
+	items, err := listAll(ctx, client, r.GVR)
 	for try := 1; apierrors.IsResourceExpired(err) && try < listRestarts; try++ {
 		// The pages read so far may be from an older version; start again.
-		items, err = listAll(ctx, client, r.gvr)
+		items, err = listAll(ctx, client, r.GVR)
 	}
 	if err != nil {
 		return err
 	}
 	for i := range items {
 		obj := &items[i]
-		// List items may come without type information.
-		if obj.GetKind() == "" {
-			obj.SetKind(r.kind)
-		}
-		if obj.GetAPIVersion() == "" {
-			obj.SetAPIVersion(r.gvr.GroupVersion().String())
-		}
+		r.Complete(obj)
 		unstructured.RemoveNestedField(obj.Object, "metadata", "managedFields")
 		if err := b.AddObject(obj.Object, cluster); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// Complete sets obj's kind and API version when missing, as they are on
+// list items.
+func (r LiveResource) Complete(obj *unstructured.Unstructured) {
+	if obj.GetKind() == "" {
+		obj.SetKind(r.Kind)
+	}
+	if obj.GetAPIVersion() == "" {
+		obj.SetAPIVersion(r.GVR.GroupVersion().String())
+	}
 }
 
 // listAll reads every page of a list. Nothing is returned on an error, so

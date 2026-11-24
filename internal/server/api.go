@@ -11,6 +11,7 @@ import (
 	"github.com/leeclarkuk/Lift/internal/analysis"
 	"github.com/leeclarkuk/Lift/internal/findings"
 	"github.com/leeclarkuk/Lift/internal/graph"
+	"github.com/leeclarkuk/Lift/internal/history"
 	"github.com/leeclarkuk/Lift/internal/model"
 	"github.com/leeclarkuk/Lift/internal/output"
 	"github.com/leeclarkuk/Lift/internal/rules"
@@ -47,6 +48,8 @@ type overview struct {
 	TopTargets []targetCount  `json:"topTargets"`
 	Warnings   []string       `json:"warnings"`
 	LastError  *loadError     `json:"lastError,omitempty"`
+	// Follow says how the analysis keeps up with its input.
+	Follow Follow `json:"follow"`
 }
 
 const topN = 10
@@ -65,7 +68,7 @@ func (s *Server) handleOverview(w http.ResponseWriter, _ *http.Request) {
 			"serviceAccounts": len(snap.ServiceAccounts), "workloads": len(snap.Workloads),
 			"namespaces": len(res.Graph.Namespaces()), "rules": len(res.Rules),
 		},
-		TopRules: []ruleCount{}, TopTargets: []targetCount{},
+		TopRules: []ruleCount{}, TopTargets: []targetCount{}, Follow: s.follow(),
 	}
 	byRule, byTarget := map[string]*ruleCount{}, map[string]*targetCount{}
 	for _, f := range res.Report.Findings {
@@ -548,6 +551,17 @@ func (s *Server) handleRules(w http.ResponseWriter, _ *http.Request) {
 		out = append(out, ruleInfo{Rule: ru, Findings: counts[ru.ID]})
 	}
 	writeJSON(w, http.StatusOK, out)
+}
+
+// ---- history ---------------------------------------------------------------------
+
+// handleHistory returns the trend of finding counts, oldest first.
+func (s *Server) handleHistory(w http.ResponseWriter, _ *http.Request) {
+	entries := []history.Entry{}
+	if s.opts.History != nil {
+		entries = s.opts.History.Entries()
+	}
+	writeJSON(w, http.StatusOK, entries)
 }
 
 // ---- refresh ---------------------------------------------------------------------

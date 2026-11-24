@@ -20,6 +20,7 @@ test("overview shows findings by severity", async ({ page }) => {
   await expect(critical).toBeVisible();
   expect(Number(await critical.locator(".card-count").textContent())).toBeGreaterThan(0);
   await expect(page.getByRole("heading", { name: "Top rules" })).toBeVisible();
+  await expect(page.getByText("Reload reads the input again")).toBeVisible();
   expect(errors).toEqual([]);
 });
 
@@ -65,11 +66,19 @@ test("navigating between pages and to a role", async ({ page }) => {
   await expect(page.getByText("Bound by")).toBeVisible();
 });
 
-test("reload re-reads the input", async ({ page }) => {
+test("reload re-reads the input and draws the trend", async ({ page }) => {
+  const errors = watchConsole(page);
   await page.goto(open + "/");
   await page.getByRole("button", { name: "Reload" }).click();
   await expect(page.getByRole("button", { name: "Reload" })).toBeEnabled();
   await expect(page.locator(".error")).toHaveCount(0);
+  // Two analyses make a trend.
+  await expect(page.getByRole("heading", { name: "Findings over time" })).toBeVisible();
+  const chart = page.getByRole("img", { name: /Findings over \d+ analyses/ });
+  await chart.focus();
+  await chart.press("ArrowLeft");
+  await expect(page.locator(".trend-tip")).toContainText("findings");
+  expect(errors).toEqual([]);
 });
 
 test("token sign-in", async ({ page }) => {

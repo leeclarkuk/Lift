@@ -44,3 +44,20 @@ archives:
     files: [LICENSE]
 checksum:
   name_template: checksums.txt
+# Multi-platform images on distroless, from the release binaries.
+dockers_v2:
+  - id: lift
+    ids: [lift]
+    dockerfile: release.Dockerfile
+    images: [ghcr.io/leeclarkuk/lift]
+    tags:
+      - "{{ .Version }}"
+      - "{{ if not .Prerelease }}latest{{ end }}"
+    platforms: [linux/amd64, linux/arm64]
+    labels:
+      org.opencontainers.image.title: lift
+      org.opencontainers.image.description: Kubernetes RBAC and effective-access analyser
+      org.opencontainers.image.source: https://github.com/leeclarkuk/Lift
+      org.opencontainers.image.version: "{{ .Version }}"
+      org.opencontainers.image.revision: "{{ .FullCommit }}"
+      org.opencontainers.image.licenses: Apache-2.0

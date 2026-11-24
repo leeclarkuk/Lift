@@ -8,7 +8,7 @@ LDFLAGS := -s -w \
 	-X $(PKG)/internal/version.Commit=$(COMMIT) \
 	-X $(PKG)/internal/version.Date=$(DATE)
 
-.PHONY: all build ui ui-test test lint fmt tidy clean
+.PHONY: all build ui ui-test test lint fmt tidy clean image chart e2e
 
 all: lint test ui build
 
@@ -27,6 +27,17 @@ ui-test:
 
 test:
 	go test -race -cover ./...
+
+# Watches a real cluster: LIFT_E2E_KUBECONFIG and LIFT_E2E_CONTEXT pick it.
+e2e:
+	go test -tags e2e -run E2E -count=1 -v ./internal/cli/
+
+# The container image, built from source with the dashboard.
+image:
+	docker build -t lift:dev .
+
+chart:
+	helm lint charts/lift
 
 lint:
 	golangci-lint run
