@@ -15,6 +15,7 @@ import (
 	"github.com/leeclarkuk/Lift/internal/analysis"
 	"github.com/leeclarkuk/Lift/internal/ingest"
 	"github.com/leeclarkuk/Lift/internal/rules"
+	"github.com/leeclarkuk/Lift/internal/server/ui"
 )
 
 // fixtureLoader analyses testdata/graph with the built-in rules.
@@ -367,6 +368,16 @@ func TestUIAndHeaders(t *testing.T) {
 	_, _, resp = c.do(http.MethodGet, "/api/v1/overview", "")
 	if resp.Header.Get("Cache-Control") != "no-store" {
 		t.Error("API responses should not be cached")
+	}
+	if ui.Built() {
+		// An asset that is not there is not the page under a year's cache.
+		code, _, resp = c.do(http.MethodGet, "/assets/index-old.js", "")
+		if code != 404 || strings.Contains(resp.Header.Get("Cache-Control"), "immutable") {
+			t.Errorf("missing asset: %d, Cache-Control %q", code, resp.Header.Get("Cache-Control"))
+		}
+		if code, _, _ := c.do(http.MethodGet, "/some/page", ""); code != 200 {
+			t.Errorf("other paths serve the page: %d", code)
+		}
 	}
 }
 

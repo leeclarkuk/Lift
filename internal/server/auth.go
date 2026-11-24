@@ -21,6 +21,9 @@ type Principal struct {
 	Name string `json:"name"`
 	// Method is how they signed in: none, token, oidc or kubernetes.
 	Method string `json:"method"`
+	// attrs is what a session keeps to check the principal again on later
+	// requests, such as a Kubernetes user's groups. It is not shown.
+	attrs json.RawMessage
 }
 
 // AuthInfo tells the UI how to sign in.
@@ -79,12 +82,26 @@ func (NoAuth) Info() AuthInfo { return AuthInfo{Mode: "none"} }
 
 // ---- sessions ----------------------------------------------------------------
 
-// Sessions issues and reads signed session cookies. A session holds only
-// who signed in and when it expires; authorisation happens at sign-in.
+// Sessions issues and reads signed session cookies. A session holds who
+// signed in, when it expires, and a binding to the sign-in settings that
+// admitted them: the authenticator using the Sessions sets it, so that a
+// new token or allow list ends the sessions issued under the old one.
 type Sessions struct {
 	key    []byte
 	ttl    time.Duration
 	secure bool
+	bind   string
+}
+
+// bindTo ties the sessions issued and accepted from now on to the
+// authenticator's mode and settings.
+func (s *Sessions) bindTo(mode string, settings ...string) {
+	h := sha256.New()
+	for _, v := range settings {
+		h.Write([]byte(v))
+		h.Write([]byte{0})
+	}
+	s.bind = mode + ":" + base64.RawURLEncoding.EncodeToString(h.Sum(nil)[:16])
 }
 
 // NewSessions returns a cookie signer. An empty key generates a random one,
@@ -120,6 +137,9 @@ type sessionData struct {
 	Expires int64  `json:"e"`
 	// Purpose separates session cookies from other signed values.
 	Purpose string `json:"p"`
+	// Bind is the Sessions' binding when it was issued.
+	Bind  string          `json:"b"`
+	Attrs json.RawMessage `json:"a,omitempty"`
 }
 
 func (s *Sessions) sign(v any) (string, error) {
@@ -153,7 +173,8 @@ func (s *Sessions) verify(value string, v any) bool {
 // Issue sets a session cookie for p.
 func (s *Sessions) Issue(w http.ResponseWriter, p *Principal) error {
 	exp := time.Now().Add(s.ttl)
-	v, err := s.sign(sessionData{Name: p.Name, Method: p.Method, Expires: exp.Unix(), Purpose: "session"})
+	v, err := s.sign(sessionData{Name: p.Name, Method: p.Method, Expires: exp.Unix(), Purpose: "session",
+		Bind: s.bind, Attrs: p.attrs})
 	if err != nil {
 		return err
 	}
@@ -171,10 +192,10 @@ func (s *Sessions) Read(r *http.Request) *Principal {
 		return nil
 	}
 	var d sessionData
-	if !s.verify(c.Value, &d) || d.Purpose != "session" || time.Now().Unix() >= d.Expires || d.Name == "" {
+	if !s.verify(c.Value, &d) || d.Purpose != "session" || d.Bind != s.bind || time.Now().Unix() >= d.Expires || d.Name == "" {
 		return nil
 	}
-	return &Principal{Name: d.Name, Method: d.Method}
+	return &Principal{Name: d.Name, Method: d.Method, attrs: d.Attrs}
 }
 
 // Clear removes the session cookie.
@@ -210,6 +231,9 @@ func bearer(r *http.Request) string {
 type tokenAuth struct {
 	info     AuthInfo
 	validate func(ctx context.Context, token string) (*Principal, error)
+	// recheck, when set, checks a session's principal again on each
+	// request (it may cache its answer briefly).
+	recheck  func(ctx context.Context, p *Principal) (*Principal, error)
 	sessions *Sessions
 }
 
@@ -217,7 +241,11 @@ func (a *tokenAuth) Authenticate(r *http.Request) (*Principal, error) {
 	if t := bearer(r); t != "" {
 		return a.validate(r.Context(), t)
 	}
-	return a.sessions.Read(r), nil
+	p := a.sessions.Read(r)
+	if p != nil && a.recheck != nil {
+		return a.recheck(r.Context(), p)
+	}
+	return p, nil
 }
 
 func (a *tokenAuth) Info() AuthInfo { return a.info }
@@ -273,6 +301,7 @@ func NewTokenAuth(token string, sessions *Sessions) (Authenticator, error) {
 		return nil, errors.New("the auth token must be at least 16 characters")
 	}
 	want := sha256.Sum256([]byte(token))
+	sessions.bindTo("token", token)
 	return &tokenAuth{
 		info:     AuthInfo{Mode: "token", TokenLogin: true, TokenHint: "the dashboard token"},
 		sessions: sessions,

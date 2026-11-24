@@ -597,9 +597,11 @@ func (g *Graph) identityFor(ref model.SubjectRef) *identity {
 	grants := g.baseGrants(ref)
 	grants = append(grants, g.derivedGrants(grants)...)
 	id = &identity{grants: grants, edges: g.edges(ref, grants)}
-	g.mu.Lock()
-	g.identity[key] = id
-	g.mu.Unlock()
+	if g.known[key] { // others come from callers' input: caching them would grow without bound
+		g.mu.Lock()
+		g.identity[key] = id
+		g.mu.Unlock()
+	}
 	return id
 }
 
@@ -652,9 +654,11 @@ func (g *Graph) Effective(ref model.SubjectRef) *Effective {
 		}
 	}
 
-	g.mu.Lock()
-	g.effective[key] = e
-	g.mu.Unlock()
+	if g.known[key] {
+		g.mu.Lock()
+		g.effective[key] = e
+		g.mu.Unlock()
+	}
 	return e
 }
 

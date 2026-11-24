@@ -5,10 +5,12 @@ import (
 	"crypto/rand"
 	"crypto/rsa"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -105,6 +107,26 @@ func TestTokenAuth(t *testing.T) {
 		t.Errorf("tampered cookie: %d", code)
 	}
 
+	// After the token is changed, with the same session key, sessions
+	// started with the old one end.
+	key := []byte(strings.Repeat("k", 32))
+	oldSessions, _ := NewSessions(key, time.Hour, false)
+	oldAuth, _ := NewTokenAuth(goodToken, oldSessions)
+	rec := httptest.NewRecorder()
+	if err := oldAuth.(*tokenAuth).sessions.Issue(rec, &Principal{Name: "token user", Method: "token"}); err != nil {
+		t.Fatal(err)
+	}
+	newSessions, _ := NewSessions(key, time.Hour, false)
+	newAuth, _ := NewTokenAuth(goodToken+"-rotated", newSessions)
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req.AddCookie(rec.Result().Cookies()[0])
+	if p, _ := oldAuth.Authenticate(req); p == nil {
+		t.Error("the session should work under the token that started it")
+	}
+	if p, _ := newAuth.Authenticate(req); p != nil {
+		t.Error("a session started with the old token outlived its rotation")
+	}
+
 	if code, _, _ := c.do(http.MethodPost, "/auth/logout", ""); code != 204 {
 		t.Errorf("logout: %d", code)
 	}
@@ -155,6 +177,8 @@ func TestSessions(t *testing.T) {
 
 func TestKubeAuth(t *testing.T) {
 	reviews, accessChecks := 0, 0
+	aliceAllowed, apiDown := true, false
+	clock := time.Now()
 	authn := &authnfake.FakeAuthenticationV1{Fake: &k8stesting.Fake{}}
 	authn.AddReactor("create", "tokenreviews", func(a k8stesting.Action) (bool, runtime.Object, error) {
 		reviews++
@@ -172,12 +196,16 @@ func TestKubeAuth(t *testing.T) {
 	authz := &authzfake.FakeAuthorizationV1{Fake: &k8stesting.Fake{}}
 	authz.AddReactor("create", "subjectaccessreviews", func(a k8stesting.Action) (bool, runtime.Object, error) {
 		accessChecks++
+		if apiDown {
+			return true, nil, errors.New("connection refused")
+		}
 		sar := a.(k8stesting.CreateAction).GetObject().(*authzv1.SubjectAccessReview)
 		ra := sar.Spec.ResourceAttributes
-		sar.Status.Allowed = sar.Spec.User == "alice" && ra.Verb == "list" && ra.Resource == "clusterrolebindings"
+		sar.Status.Allowed = sar.Spec.User == "alice" && aliceAllowed && slices.Equal(sar.Spec.Groups, []string{"admins"}) &&
+			ra.Verb == "list" && ra.Resource == "clusterrolebindings"
 		return true, sar, nil
 	})
-	auth := newKubeAuth(authn.TokenReviews(), authz.SubjectAccessReviews(), testSessions(t))
+	auth := newKubeAuth(authn.TokenReviews(), authz.SubjectAccessReviews(), testSessions(t), func() time.Time { return clock })
 	_, ts := newTestServer(t, Options{Listen: "0.0.0.0:0", Auth: auth})
 	c := newClient(t, ts)
 
@@ -213,6 +241,35 @@ func TestKubeAuth(t *testing.T) {
 	}
 	if c.getJSON("/api/v1/me", &me); me.User.Name != "alice" || me.User.Method != "kubernetes" {
 		t.Errorf("me = %+v", me)
+	}
+
+	// The session (the request for /me above was its first) is checked
+	// again, with her groups, once its answer is a minute old: losing the
+	// access ends it.
+	checks := accessChecks
+	c.getJSON("/api/v1/overview", nil)
+	if accessChecks != checks {
+		t.Errorf("the session check should be cached: %d checks, want %d", accessChecks, checks)
+	}
+	aliceAllowed = false
+	if code := c.getJSON("/api/v1/overview", nil); code != 200 {
+		t.Errorf("within the minute the cached answer holds: %d", code)
+	}
+	clock = clock.Add(reviewTTL + time.Second)
+	if code := c.getJSON("/api/v1/overview", nil); code != 401 {
+		t.Errorf("after losing access the session should end: %d", code)
+	}
+
+	// An unreachable API server refuses the request, but that is not kept.
+	aliceAllowed = true
+	clock = clock.Add(reviewTTL + time.Second)
+	apiDown = true
+	if code := c.getJSON("/api/v1/overview", nil); code != 401 {
+		t.Errorf("with the API server down: %d", code)
+	}
+	apiDown = false
+	if code := c.getJSON("/api/v1/overview", nil); code != 200 {
+		t.Errorf("once the API server is back, alice is let in at once: %d", code)
 	}
 }
 
@@ -325,11 +382,41 @@ func TestOIDCAuth(t *testing.T) {
 	if c.getJSON("/api/v1/me", &me) != 200 || me.User.Name != "alice@example.com" {
 		t.Errorf("me = %+v", me)
 	}
+	// A server with another allow list, sharing the session key, does
+	// not accept the sessions this one issued.
+	shared := []byte(strings.Repeat("s", 32))
+	s1, _ := NewSessions(shared, time.Hour, false)
+	a1, err := NewOIDCAuth(context.Background(), opts, s1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	narrower := opts
+	narrower.AllowedEmails = []string{"admin@example.com"}
+	s2, _ := NewSessions(shared, time.Hour, false)
+	a2, err := NewOIDCAuth(context.Background(), narrower, s2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := httptest.NewRecorder()
+	if err := s1.Issue(rec, &Principal{Name: "alice@example.com", Method: "oidc"}); err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req.AddCookie(rec.Result().Cookies()[0])
+	if p, _ := a1.Authenticate(req); p == nil {
+		t.Error("the session should work under the allow list that admitted it")
+	}
+	if p, _ := a2.Authenticate(req); p != nil {
+		t.Error("a session outlived a change of the allow list")
+	}
 	if code, _ := signIn(map[string]any{"email": "mallory@evil.com", "email_verified": true}); code != http.StatusForbidden {
 		t.Errorf("an email outside the allow list: %d", code)
 	}
 	if code, _ := signIn(map[string]any{"email": "eve@example.com", "email_verified": false}); code != http.StatusForbidden {
 		t.Errorf("an unverified email: %d", code)
+	}
+	if code, _ := signIn(map[string]any{"email": "eve@example.com"}); code != http.StatusForbidden {
+		t.Errorf("an email not said to be verified: %d", code)
 	}
 	if code, _ := signIn(map[string]any{"email": "carol@other.org", "groups": []string{"rbac-readers"}}); code != http.StatusFound {
 		t.Errorf("an allowed group: %d", code)

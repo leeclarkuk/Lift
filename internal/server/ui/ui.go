@@ -43,14 +43,22 @@ func Handler() http.Handler {
 			return
 		}
 		p := path.Clean("/" + r.URL.Path)
+		_, statErr := fs.Stat(sub, strings.TrimPrefix(p, "/"))
 		if strings.HasPrefix(p, "/assets/") {
+			if statErr != nil {
+				// An asset of another version: not the page, which a year's
+				// caching under this name would break.
+				w.Header().Set("Cache-Control", "no-store")
+				http.NotFound(w, r)
+				return
+			}
 			w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
 		} else {
 			w.Header().Set("Cache-Control", "no-cache")
 		}
 		// The UI routes with the URL fragment, so every other path is the
 		// page itself, or a file.
-		if _, err := fs.Stat(sub, strings.TrimPrefix(p, "/")); err != nil || p == "/" {
+		if statErr != nil || p == "/" {
 			r = r.Clone(r.Context())
 			r.URL.Path = "/"
 		}

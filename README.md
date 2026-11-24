@@ -176,7 +176,7 @@ DNS rebinding). On any other address, choose an `--auth` mode:
 | `--auth` | Who gets in | Setup |
 | --- | --- | --- |
 | `token` | anyone with a shared secret | `--auth-token-file`, or `$LIFT_AUTH_TOKEN` (16+ characters) |
-| `oidc` | users of an OpenID Connect provider in `--oidc-allowed-email` (patterns like `*@example.com`; not emails the provider marks unverified) or `--oidc-allowed-group` | `--oidc-issuer`, `--oidc-client-id`, `--oidc-client-secret-file` (or `$LIFT_OIDC_CLIENT_SECRET`), `--external-url`; register `EXTERNAL_URL/auth/callback` with the provider |
+| `oidc` | users of an OpenID Connect provider in `--oidc-allowed-email` (patterns like `*@example.com`; only emails the provider marks verified, so for a provider that sends no `email_verified` claim, allow groups) or `--oidc-allowed-group` | `--oidc-issuer`, `--oidc-client-id`, `--oidc-client-secret-file` (or `$LIFT_OIDC_CLIENT_SECRET`), `--external-url`; register `EXTERNAL_URL/auth/callback` with the provider |
 | `kubernetes` | Kubernetes users allowed to list clusterrolebindings, signing in with a token (e.g. `kubectl create token`) | Lift's identity needs `create` on `tokenreviews` and `subjectaccessreviews` |
 
 ```sh
@@ -191,7 +191,12 @@ lift serve --listen :8443 --tls-cert-file tls.crt --tls-key-file tls.key \
 The page signs in once and keeps a session cookie (`--session-ttl`, 8h by
 default; HTTPS-only when served over HTTPS or `--external-url` is `https`).
 Sessions are signed with a random key, so they end when Lift restarts; give
-replicas a shared key with `--session-key-file`. Scripts can skip the cookie
+replicas a shared key with `--session-key-file`. A session ends early when
+Lift starts with another token or OIDC allow list. With `--auth kubernetes`,
+the user's access is checked again each minute the session is used, so
+losing it ends the session; revoking only their token does not. Neither can
+Lift see a user removed from a group at the OIDC provider before the
+session ends. Scripts can skip the cookie
 and send `Authorization: Bearer` with the token, Kubernetes token or OIDC ID
 token.
 

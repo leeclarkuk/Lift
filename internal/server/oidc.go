@@ -65,6 +65,10 @@ func NewOIDCAuth(ctx context.Context, o OIDCOptions, sessions *Sessions) (Authen
 	if err != nil {
 		return nil, fmt.Errorf("OIDC discovery: %w", err)
 	}
+	// A changed allow list ends the sessions it admitted.
+	emails, groups := slices.Sorted(slices.Values(o.AllowedEmails)), slices.Sorted(slices.Values(o.AllowedGroups))
+	sessions.bindTo("oidc", o.Issuer, o.ClientID, o.GroupsClaim,
+		strings.Join(emails, "\n"), strings.Join(groups, "\n"))
 	return &oidcAuth{
 		opts:     o,
 		verifier: provider.Verifier(&oidc.Config{ClientID: o.ClientID}),
@@ -101,12 +105,15 @@ func (a *oidcAuth) admit(tok *oidc.IDToken, nonce string) (*Principal, error) {
 		return nil, err
 	}
 	email, _ := claims["email"].(string)
-	verified, hasVerified := claims["email_verified"].(bool)
+	verified, _ := claims["email_verified"].(bool)
 	name := email
 	if name == "" {
 		name = tok.Subject
 	}
-	if email != "" && (!hasVerified || verified) {
+	// Only a verified email counts: providers that let users set their own
+	// address unchecked would otherwise let anyone claim an allowed one.
+	// Without email_verified, allow users by group instead.
+	if email != "" && verified {
 		for _, p := range a.opts.AllowedEmails {
 			if ok, _ := path.Match(strings.ToLower(p), strings.ToLower(email)); ok {
 				return &Principal{Name: name, Method: "oidc"}, nil
@@ -118,7 +125,11 @@ func (a *oidcAuth) admit(tok *oidc.IDToken, nonce string) (*Principal, error) {
 			return &Principal{Name: name, Method: "oidc"}, nil
 		}
 	}
-	return nil, &notAllowedError{name + " is not in the dashboard's allowed emails or groups"}
+	msg := name + " is not in the dashboard's allowed emails or groups"
+	if email != "" && !verified {
+		msg += " (the provider did not say the email is verified)"
+	}
+	return nil, &notAllowedError{msg}
 }
 
 func claimStrings(v any) []string {

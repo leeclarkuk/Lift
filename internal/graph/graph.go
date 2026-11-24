@@ -52,6 +52,7 @@ type Graph struct {
 	saRefs     []model.SubjectRef
 	saByNS     map[string][]model.SubjectRef
 	mounted    map[model.SubjectRef]bool // SAs with a token-mounting workload
+	known      map[string]bool           // keys of Identities(): only these are cached
 	namespaces []string
 	issues     []BindingIssue
 	boundBy    map[string][]*model.Binding // role key → bindings referencing it
@@ -150,6 +151,10 @@ func Build(snap *model.Snapshot) *Graph {
 	g.users = sortedRefs(users)
 	g.groups = sortedRefs(groups)
 	g.saRefs = sortedRefs(saSet)
+	g.known = map[string]bool{}
+	for _, id := range g.Identities() {
+		g.known[id.String()] = true
+	}
 	for _, sa := range g.saRefs {
 		g.saByNS[sa.Namespace] = append(g.saByNS[sa.Namespace], sa)
 	}

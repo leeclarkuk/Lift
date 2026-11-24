@@ -557,6 +557,9 @@ func (s *Server) handleRules(w http.ResponseWriter, _ *http.Request) {
 const refreshTimeout = 5 * time.Minute
 
 func (s *Server) handleRefresh(w http.ResponseWriter, r *http.Request) {
+	// The server's write timeout is shorter than a reload may take, and
+	// this one may first wait for another reload to finish.
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(2*refreshTimeout + time.Minute))
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), refreshTimeout)
 	defer cancel()
 	if err := s.Refresh(ctx); err != nil {

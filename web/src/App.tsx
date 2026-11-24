@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useContext, useEffect, useState, type FormEvent } from "react";
 import { api, APIError, SignInRequired, type AuthInfo, type Me, type Overview as OverviewData } from "./api";
 import { DataVersion, OnSignInRequired } from "./hooks";
 import { href, useRoute } from "./router";
@@ -56,9 +56,13 @@ function Shell({ me, onSignedOut }: { me: Me; onSignedOut: () => void }) {
   const [status, setStatus] = useState<OverviewData | null>(null);
   const [reloading, setReloading] = useState(false);
   const [reloadError, setReloadError] = useState<string | null>(null);
+  const signIn = useContext(OnSignInRequired);
   useEffect(() => {
-    api.overview().then(setStatus, () => setStatus(null));
-  }, [version]);
+    api.overview().then(setStatus, (e: unknown) => {
+      setStatus(null);
+      if (e instanceof SignInRequired) signIn(e);
+    });
+  }, [version, signIn]);
 
   const reload = async () => {
     setReloading(true);
@@ -67,7 +71,8 @@ function Shell({ me, onSignedOut }: { me: Me; onSignedOut: () => void }) {
       await api.refresh();
       setVersion((v) => v + 1);
     } catch (e) {
-      setReloadError(e instanceof APIError ? e.message : String(e));
+      if (e instanceof SignInRequired) signIn(e);
+      else setReloadError(e instanceof APIError ? e.message : String(e));
     } finally {
       setReloading(false);
     }
