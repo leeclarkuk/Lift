@@ -1,0 +1,118 @@
+# Rules about bindings themselves: who they name and what they reference.
+rules:
+- id: LIFT-040
+  title: Unauthenticated users are granted access
+  severity: critical
+  category: authentication
+  description: >-
+    The binding grants a role to system:anonymous or system:unauthenticated,
+    so anyone who can reach the API server gets it without credentials.
+  remediation: Remove the binding, or bind only the minimal discovery roles Kubernetes ships with.
+  target: binding
+  # Default bindings are checked too: anonymous access is never expected
+  # beyond the baseline roles.
+  includeSystem: true
+  params:
+    unauthenticatedSubjects: ["system:anonymous", "system:unauthenticated"]
+    baselineRoles: ["system:public-info-viewer", "kubeadm:bootstrap-signer-clusterinfo"]
+  when: >-
+    binding.subjects.exists(s, s.name in params.unauthenticatedSubjects) &&
+    !(binding.roleRef.name in params.baselineRoles)
+  tests:
+  - manifests: |
+      apiVersion: rbac.authorization.k8s.io/v1
+      kind: ClusterRoleBinding
+      metadata: {name: oops}
+      roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: view}
+      subjects: [{kind: User, name: "system:anonymous"}]
+      ---
+      apiVersion: rbac.authorization.k8s.io/v1
+      kind: ClusterRoleBinding
+      metadata: {name: "system:public-info-viewer", labels: {kubernetes.io/bootstrapping: rbac-defaults}}
+      roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: "system:public-info-viewer"}
+      subjects: [{kind: Group, name: "system:unauthenticated"}, {kind: Group, name: "system:authenticated"}]
+      ---
+      apiVersion: rbac.authorization.k8s.io/v1
+      kind: RoleBinding
+      metadata: {name: public, namespace: web}
+      roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: view}
+      subjects: [{kind: Group, name: "system:unauthenticated"}]
+    expect: [ClusterRoleBinding/oops, RoleBinding/web/public@web]
+
+- id: LIFT-041
+  title: Every authenticated user or service account is granted a role
+  severity: high
+  category: authentication
+  description: >-
+    The binding names system:authenticated or system:serviceaccounts, so every
+    user, or every pod in the cluster, holds the role.
+  remediation: Bind the role to the specific users, groups or service accounts that need it.
+  target: binding
+  params:
+    broadGroups: ["system:authenticated", "system:serviceaccounts"]
+    allowedRoles: ["system:basic-user", "system:discovery", "system:public-info-viewer", "system:service-account-issuer-discovery"]
+  when: >-
+    binding.subjects.exists(s, s.kind == 'Group' && s.name in params.broadGroups) &&
+    !(binding.roleRef.name in params.allowedRoles)
+  tests:
+  - manifests: |
+      apiVersion: rbac.authorization.k8s.io/v1
+      kind: ClusterRoleBinding
+      metadata: {name: everyone-views}
+      roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: view}
+      subjects: [{kind: Group, name: "system:authenticated"}]
+      ---
+      apiVersion: rbac.authorization.k8s.io/v1
+      kind: ClusterRoleBinding
+      metadata: {name: discovery}
+      roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: "system:discovery"}
+      subjects: [{kind: Group, name: "system:authenticated"}]
+    expect: [ClusterRoleBinding/everyone-views]
+
+- id: LIFT-042
+  title: Binding references a role that does not exist
+  severity: low
+  category: hygiene
+  description: >-
+    The binding grants nothing today, but anyone who later creates a role
+    with that name silently grants it to the binding's subjects.
+  remediation: Delete the binding, or create the role it was meant for.
+  target: binding
+  when: "!binding.roleExists"
+  tests:
+  - manifests: |
+      apiVersion: rbac.authorization.k8s.io/v1
+      kind: RoleBinding
+      metadata: {name: stale, namespace: dev}
+      roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: gone}
+      subjects: [{kind: User, name: a}]
+      ---
+      apiVersion: rbac.authorization.k8s.io/v1
+      kind: Role
+      metadata: {name: here, namespace: dev}
+      ---
+      apiVersion: rbac.authorization.k8s.io/v1
+      kind: RoleBinding
+      metadata: {name: fine, namespace: dev}
+      roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: here}
+      subjects: [{kind: User, name: a}]
+    expect: [RoleBinding/dev/stale@dev]
+
+- id: LIFT-043
+  title: Binding names the system:masters group
+  severity: low
+  category: hygiene
+  description: >-
+    Members of system:masters bypass RBAC entirely, so the binding has no
+    effect and suggests a misunderstanding of how cluster admin works.
+  remediation: Remove system:masters from the binding.
+  target: binding
+  when: "binding.subjects.exists(s, s.kind == 'Group' && s.name == 'system:masters')"
+  tests:
+  - manifests: |
+      apiVersion: rbac.authorization.k8s.io/v1
+      kind: ClusterRoleBinding
+      metadata: {name: masters-view}
+      roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: view}
+      subjects: [{kind: Group, name: "system:masters"}]
+    expect: [ClusterRoleBinding/masters-view]

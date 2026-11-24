@@ -1,0 +1,624 @@
+# Rules about what subjects can effectively do, including access gained by
+# escalation. A subject with full access is reported once: cluster-wide by
+# LIFT-001, in a namespace by LIFT-021. The other rules skip such scopes with
+# !can('*', '*', scope) (scope is "" for cluster-wide findings), so the same
+# subject is not repeated under every rule.
+rules:
+- id: LIFT-001
+  title: Subject is effectively a cluster admin
+  severity: critical
+  category: privilege
+  description: >-
+    The subject can perform any action on any resource in every namespace,
+    either directly or by escalating through other identities.
+  remediation: >-
+    Bind narrower roles. If the access comes from an escalation path, remove
+    the permission that enables the first step shown in the path.
+  match:
+  - {verbs: ["*"], apiGroups: ["*"], resources: ["*"]}
+  scope: cluster
+  # Service accounts used by workloads are reported by LIFT-019 instead.
+  when: "!(subject.kind == 'ServiceAccount' && size(workloads) > 0)"
+  tests:
+  - name: direct and escalated admins
+    manifests: |
+      apiVersion: rbac.authorization.k8s.io/v1
+      kind: ClusterRole
+      metadata: {name: everything}
+      rules: [{apiGroups: ["*"], resources: ["*"], verbs: ["*"]}]
+      ---
+      apiVersion: rbac.authorization.k8s.io/v1
+      kind: ClusterRoleBinding
+      metadata: {name: alice}
+      roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: everything}
+      subjects: [{kind: User, name: alice}, {kind: ServiceAccount, name: ci, namespace: ci}]
+      ---
+      apiVersion: rbac.authorization.k8s.io/v1
+      kind: ClusterRole
+      metadata: {name: deploy}
+      rules: [{apiGroups: [apps], resources: [deployments], verbs: [create]}]
+      ---
+      apiVersion: rbac.authorization.k8s.io/v1
+      kind: RoleBinding
+      metadata: {name: dev, namespace: ci}
+      roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: deploy}
+      subjects: [{kind: User, name: dev}]
+      ---
+      apiVersion: rbac.authorization.k8s.io/v1
+      kind: ClusterRoleBinding
+      metadata: {name: kube}
+      roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: everything}
+      subjects: [{kind: User, name: "system:kube-controller-manager"}]
+    expect: [User/alice, ServiceAccount/ci/ci, User/dev]
+  - name: namespace admin is not a cluster admin
+    manifests: |
+      apiVersion: rbac.authorization.k8s.io/v1
+      kind: ClusterRole
+      metadata: {name: everything}
+      rules: [{apiGroups: ["*"], resources: ["*"], verbs: ["*"]}]
+      ---
+      apiVersion: rbac.authorization.k8s.io/v1
+      kind: RoleBinding
+      metadata: {name: bob, namespace: dev}
+      roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: everything}
+      subjects: [{kind: User, name: bob}]
+    expect: []
+
+- id: LIFT-021
+  title: Subject has full access in a namespace
+  severity: high
+  category: privilege
+  description: >-
+    The subject can perform any action on any resource in the namespace,
+    including reading its secrets and running pods as any of its service
+    accounts.
+  remediation: Bind a narrower role, such as edit or a custom role, for day-to-day work.
+  match:
+  - {verbs: ["*"], apiGroups: ["*"], resources: ["*"]}
+  scope: namespace
+  tests:
+  - name: reported once, not under every namespace rule
+    manifests: |
+      apiVersion: rbac.authorization.k8s.io/v1
+      kind: ClusterRole
+      metadata: {name: everything}
+      rules: [{apiGroups: ["*"], resources: ["*"], verbs: ["*"]}]
+      ---
+      apiVersion: rbac.authorization.k8s.io/v1
+      kind: RoleBinding
+      metadata: {name: owner, namespace: team}
+      roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: everything}
+      subjects: [{kind: User, name: owner}]
+      ---
+      apiVersion: rbac.authorization.k8s.io/v1
+      kind: ClusterRoleBinding
+      metadata: {name: root}
+      roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: everything}
+      subjects: [{kind: User, name: root}]
+    expect: [User/owner@team]
+
+- id: LIFT-002
+  title: Subject can read secrets in every namespace
+  severity: high
+  category: secrets
+  description: >-
+    The subject can read all secrets cluster-wide, including service-account
+    tokens, credentials and TLS keys.
+  remediation: Grant secret access per namespace, and only to the secrets needed (resourceNames).
+  match:
+  - {verbs: [get, list, watch], resources: [secrets]}
+  scope: cluster
+  when: "!can('*', '*', scope)"
+  tests:
+  - manifests: |
+      apiVersion: rbac.authorization.k8s.io/v1
+      kind: ClusterRole
+      metadata: {name: secrets}
+      rules: [{apiGroups: [""], resources: [secrets], verbs: [list]}]
+      ---
+      apiVersion: rbac.authorization.k8s.io/v1
+      kind: ClusterRoleBinding
+      metadata: {name: reader}
+      roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: secrets}
+      subjects: [{kind: Group, name: auditors}]
+      ---
+      apiVersion: rbac.authorization.k8s.io/v1
+      kind: RoleBinding
+      metadata: {name: local, namespace: dev}
+      roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: secrets}
+      subjects: [{kind: User, name: local}]
+    expect: [Group/auditors]
+
+- id: LIFT-003
+  title: Subject can read secrets in a namespace
+  severity: medium
+  category: secrets
+  description: The subject can read every secret in the namespace, including service-account tokens.
+  remediation: Limit secret access to the secrets needed with resourceNames.
+  match:
+  - {verbs: [get, list, watch], resources: [secrets]}
+  scope: namespace
+  when: "scope != 'kube-system' && !can('*', '*', scope)"
+  tests:
+  - manifests: |
+      apiVersion: rbac.authorization.k8s.io/v1
+      kind: ClusterRole
+      metadata: {name: secrets}
+      rules: [{apiGroups: [""], resources: [secrets], verbs: [get]}]
+      ---
+      apiVersion: rbac.authorization.k8s.io/v1
+      kind: RoleBinding
+      metadata: {name: a, namespace: dev}
+      roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: secrets}
+      subjects: [{kind: User, name: ann}]
+      ---
+      apiVersion: rbac.authorization.k8s.io/v1
+      kind: RoleBinding
+      metadata: {name: a, namespace: kube-system}
+      roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: secrets}
+      subjects: [{kind: User, name: ann}]
+      ---
+      apiVersion: rbac.authorization.k8s.io/v1
+      kind: Role
+      metadata: {name: one-secret, namespace: dev}
+      rules: [{apiGroups: [""], resources: [secrets], resourceNames: [tls], verbs: [get]}]
+      ---
+      apiVersion: rbac.authorization.k8s.io/v1
+      kind: RoleBinding
+      metadata: {name: b, namespace: dev}
+      roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: one-secret}
+      subjects: [{kind: User, name: ben}]
+    expect: [User/ann@dev]
+  - name: namespace admins are left to LIFT-021
+    manifests: |
+      apiVersion: rbac.authorization.k8s.io/v1
+      kind: ClusterRole
+      metadata: {name: everything}
+      rules: [{apiGroups: ["*"], resources: ["*"], verbs: ["*"]}]
+      ---
+      apiVersion: rbac.authorization.k8s.io/v1
+      kind: RoleBinding
+      metadata: {name: owner, namespace: team}
+      roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: everything}
+      subjects: [{kind: User, name: owner}]
+    expect: []
+
+- id: LIFT-004
+  title: Subject can read secrets in kube-system
+  severity: high
+  category: secrets
+  description: >-
+    kube-system holds the credentials of cluster components; reading them is
+    usually a short path to cluster admin.
+  remediation: Remove secret access in kube-system from everything but cluster components.
+  match:
+  - {verbs: [get, list, watch], resources: [secrets]}
+  scope: namespace
+  when: "scope == 'kube-system' && !can('*', '*', scope)"
+  tests:
+  - manifests: |
+      apiVersion: rbac.authorization.k8s.io/v1
+      kind: Role
+      metadata: {name: secrets, namespace: kube-system}
+      rules: [{apiGroups: [""], resources: [secrets], verbs: [list]}]
+      ---
+      apiVersion: rbac.authorization.k8s.io/v1
+      kind: RoleBinding
+      metadata: {name: a, namespace: kube-system}
+      roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: secrets}
+      subjects: [{kind: User, name: ann}]
+    expect: [User/ann@kube-system]
+
+- id: LIFT-005
+  title: Subject can create workloads in every namespace
+  severity: high
+  category: workloads
+  description: >-
+    Creating pods (directly or through a controller) lets the subject run
+    code as any service account in any namespace and mount its token.
+  remediation: Grant workload creation per namespace, and restrict which service accounts pods may use.
+  match:
+  - {verbs: [create], resources: [pods, replicationcontrollers]}
+  - {verbs: [create, update, patch], apiGroups: [apps], resources: [deployments, replicasets, statefulsets, daemonsets]}
+  - {verbs: [create, update, patch], apiGroups: [batch], resources: [jobs, cronjobs]}
+  scope: cluster
+  when: "!can('*', '*', scope)"
+  tests:
+  - manifests: |
+      apiVersion: rbac.authorization.k8s.io/v1
+      kind: ClusterRole
+      metadata: {name: jobs}
+      rules: [{apiGroups: [batch], resources: [cronjobs], verbs: [patch]}]
+      ---
+      apiVersion: rbac.authorization.k8s.io/v1
+      kind: ClusterRoleBinding
+      metadata: {name: jobs}
+      roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: jobs}
+      subjects: [{kind: User, name: scheduler-bot}]
+      ---
+      apiVersion: rbac.authorization.k8s.io/v1
+      kind: ClusterRole
+      metadata: {name: read-pods}
+      rules: [{apiGroups: [""], resources: [pods], verbs: [get, list]}]
+      ---
+      apiVersion: rbac.authorization.k8s.io/v1
+      kind: ClusterRoleBinding
+      metadata: {name: viewer}
+      roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: read-pods}
+      subjects: [{kind: User, name: viewer}]
+    expect: [User/scheduler-bot]
+
+- id: LIFT-006
+  title: Subject can exec into or attach to pods
+  severity: medium
+  category: workloads
+  description: >-
+    Exec and attach run commands inside running containers, exposing their
+    files, environment and mounted service-account tokens.
+  remediation: Limit exec to break-glass roles, and to the namespaces that need it.
+  match:
+  - {verbs: [create, get], resources: [pods/exec, pods/attach]}
+  - {verbs: [update, patch], resources: [pods/ephemeralcontainers]}
+  when: "!can('*', '*', scope)"
+  tests:
+  - manifests: |
+      apiVersion: rbac.authorization.k8s.io/v1
+      kind: Role
+      metadata: {name: exec, namespace: prod}
+      rules: [{apiGroups: [""], resources: [pods/exec], verbs: [create]}]
+      ---
+      apiVersion: rbac.authorization.k8s.io/v1
+      kind: RoleBinding
+      metadata: {name: ops, namespace: prod}
+      roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: exec}
+      subjects: [{kind: User, name: ops}]
+    expect: [User/ops@prod]
+
+- id: LIFT-007
+  title: Subject can impersonate other identities
+  severity: high
+  category: privilege
+  description: Impersonation lets the subject act with another user's, group's or service account's permissions.
+  remediation: Restrict impersonation to named identities that hold less access than the impersonator.
+  match:
+  - {verbs: [impersonate], resources: [users, groups, serviceaccounts], anyName: true}
+  when: "!can('*', '*', scope)"
+  tests:
+  - manifests: |
+      apiVersion: rbac.authorization.k8s.io/v1
+      kind: ClusterRole
+      metadata: {name: imp}
+      rules: [{apiGroups: [""], resources: [users], resourceNames: [bob], verbs: [impersonate]}]
+      ---
+      apiVersion: rbac.authorization.k8s.io/v1
+      kind: ClusterRoleBinding
+      metadata: {name: imp}
+      roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: imp}
+      subjects: [{kind: User, name: support}]
+    expect: [User/support]
+
+- id: LIFT-008
+  title: Subject can bind or escalate roles
+  severity: high
+  category: privilege
+  description: >-
+    The bind and escalate verbs bypass RBAC's escalation check, letting the
+    subject grant permissions it does not hold.
+  remediation: Remove bind and escalate, or limit bind to named roles with resourceNames.
+  match:
+  - {verbs: [bind, escalate], apiGroups: [rbac.authorization.k8s.io], resources: [roles, clusterroles], anyName: true}
+  when: "!can('*', '*', scope)"
+  tests:
+  - manifests: |
+      apiVersion: rbac.authorization.k8s.io/v1
+      kind: Role
+      metadata: {name: binder, namespace: team}
+      rules: [{apiGroups: [rbac.authorization.k8s.io], resources: [roles], verbs: [bind]}]
+      ---
+      apiVersion: rbac.authorization.k8s.io/v1
+      kind: RoleBinding
+      metadata: {name: lead, namespace: team}
+      roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: binder}
+      subjects: [{kind: User, name: lead}]
+    expect: [User/lead@team]
+
+- id: LIFT-009
+  title: Subject can create or change ClusterRoleBindings
+  severity: high
+  category: privilege
+  description: >-
+    Writing ClusterRoleBindings lets the subject hand any ClusterRole it holds
+    (or may bind) to anyone, cluster-wide.
+  remediation: Manage cluster-wide bindings through GitOps or a small admin group.
+  match:
+  - {verbs: [create, update, patch], apiGroups: [rbac.authorization.k8s.io], resources: [clusterrolebindings]}
+  scope: cluster
+  when: "!can('*', '*', scope)"
+  tests:
+  - manifests: |
+      apiVersion: rbac.authorization.k8s.io/v1
+      kind: ClusterRole
+      metadata: {name: crb}
+      rules: [{apiGroups: [rbac.authorization.k8s.io], resources: [clusterrolebindings], verbs: [create]}]
+      ---
+      apiVersion: rbac.authorization.k8s.io/v1
+      kind: ClusterRoleBinding
+      metadata: {name: crb}
+      roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: crb}
+      subjects: [{kind: ServiceAccount, name: gitops, namespace: argocd}]
+    expect: [ServiceAccount/argocd/gitops]
+
+- id: LIFT-010
+  title: Subject can create or change RoleBindings
+  severity: medium
+  category: privilege
+  description: Writing RoleBindings lets the subject share the roles it holds with anyone in the namespace.
+  remediation: Keep RoleBinding management with namespace owners.
+  match:
+  - {verbs: [create, update, patch], apiGroups: [rbac.authorization.k8s.io], resources: [rolebindings]}
+  when: "!can('*', '*', scope)"
+  tests:
+  - manifests: |
+      apiVersion: rbac.authorization.k8s.io/v1
+      kind: Role
+      metadata: {name: rb, namespace: team}
+      rules: [{apiGroups: [rbac.authorization.k8s.io], resources: [rolebindings], verbs: [create]}]
+      ---
+      apiVersion: rbac.authorization.k8s.io/v1
+      kind: RoleBinding
+      metadata: {name: rb, namespace: team}
+      roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: rb}
+      subjects: [{kind: User, name: lead}]
+    expect: [User/lead@team]
+
+- id: LIFT-011
+  title: Subject can request service-account tokens
+  severity: high
+  category: credentials
+  description: Creating serviceaccounts/token mints a token for that service account, so the subject can act as it.
+  remediation: Remove token creation, or limit it to named service accounts with less access.
+  match:
+  - {verbs: [create], resources: [serviceaccounts/token], anyName: true}
+  when: "!can('*', '*', scope)"
+  tests:
+  - manifests: |
+      apiVersion: rbac.authorization.k8s.io/v1
+      kind: Role
+      metadata: {name: token, namespace: ops}
+      rules: [{apiGroups: [""], resources: [serviceaccounts/token], resourceNames: [robot], verbs: [create]}]
+      ---
+      apiVersion: rbac.authorization.k8s.io/v1
+      kind: RoleBinding
+      metadata: {name: token, namespace: ops}
+      roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: token}
+      subjects: [{kind: User, name: frank}]
+    expect: [User/frank@ops]
+
+- id: LIFT-012
+  title: Subject can use the kubelet API through nodes/proxy
+  severity: high
+  category: nodes
+  description: >-
+    nodes/proxy reaches every kubelet's API, which can run commands in any
+    pod on the node and bypasses API-server audit logging.
+  remediation: Remove nodes/proxy from everything except monitoring agents that need it, and prefer read-only metrics endpoints.
+  match:
+  - {verbs: [get, create], resources: [nodes/proxy]}
+  scope: cluster
+  when: "!can('*', '*', scope)"
+  tests:
+  - manifests: |
+      apiVersion: rbac.authorization.k8s.io/v1
+      kind: ClusterRole
+      metadata: {name: proxy}
+      rules: [{apiGroups: [""], resources: [nodes/proxy], verbs: [get]}]
+      ---
+      apiVersion: rbac.authorization.k8s.io/v1
+      kind: ClusterRoleBinding
+      metadata: {name: proxy}
+      roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: proxy}
+      subjects: [{kind: ServiceAccount, name: agent, namespace: monitoring}]
+    expect: [ServiceAccount/monitoring/agent]
+
+- id: LIFT-013
+  title: Subject can approve certificate signing requests
+  severity: high
+  category: credentials
+  description: Approving CSRs can issue client certificates for any user or group, including system:masters.
+  remediation: Leave CSR approval to the controller manager and node bootstrapping.
+  match:
+  - {verbs: [update, patch], apiGroups: [certificates.k8s.io], resources: [certificatesigningrequests/approval]}
+  scope: cluster
+  when: "!can('*', '*', scope)"
+  tests:
+  - manifests: |
+      apiVersion: rbac.authorization.k8s.io/v1
+      kind: ClusterRole
+      metadata: {name: approve}
+      rules: [{apiGroups: [certificates.k8s.io], resources: [certificatesigningrequests/approval], verbs: [update]}]
+      ---
+      apiVersion: rbac.authorization.k8s.io/v1
+      kind: ClusterRoleBinding
+      metadata: {name: approve}
+      roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: approve}
+      subjects: [{kind: User, name: pki-bot}]
+    expect: [User/pki-bot]
+
+- id: LIFT-014
+  title: Subject can change admission webhooks
+  severity: high
+  category: cluster
+  description: >-
+    Admission webhooks see, and can change, every matching object written to
+    the cluster, including secrets and pod specs.
+  remediation: Limit webhook configuration to the operators that own each webhook.
+  match:
+  - verbs: [create, update, patch, delete]
+    apiGroups: [admissionregistration.k8s.io]
+    resources: [mutatingwebhookconfigurations, validatingwebhookconfigurations]
+  scope: cluster
+  when: "!can('*', '*', scope)"
+  tests:
+  - manifests: |
+      apiVersion: rbac.authorization.k8s.io/v1
+      kind: ClusterRole
+      metadata: {name: hooks}
+      rules: [{apiGroups: [admissionregistration.k8s.io], resources: [mutatingwebhookconfigurations], verbs: [patch]}]
+      ---
+      apiVersion: rbac.authorization.k8s.io/v1
+      kind: ClusterRoleBinding
+      metadata: {name: hooks}
+      roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: hooks}
+      subjects: [{kind: ServiceAccount, name: operator, namespace: mesh}]
+    expect: [ServiceAccount/mesh/operator]
+
+- id: LIFT-015
+  title: Subject can create persistent volumes
+  severity: high
+  category: nodes
+  description: A PersistentVolume can use hostPath, giving pods that claim it access to the node's filesystem.
+  remediation: Let a provisioner create volumes; users should only create PersistentVolumeClaims.
+  match:
+  - {verbs: [create], resources: [persistentvolumes]}
+  scope: cluster
+  when: "!can('*', '*', scope)"
+  tests:
+  - manifests: |
+      apiVersion: rbac.authorization.k8s.io/v1
+      kind: ClusterRole
+      metadata: {name: pv}
+      rules: [{apiGroups: [""], resources: [persistentvolumes], verbs: [create]}]
+      ---
+      apiVersion: rbac.authorization.k8s.io/v1
+      kind: ClusterRoleBinding
+      metadata: {name: pv}
+      roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: pv}
+      subjects: [{kind: User, name: storage}]
+    expect: [User/storage]
+
+- id: LIFT-016
+  title: Subject can modify nodes
+  severity: medium
+  category: nodes
+  description: Changing node labels and taints can steer sensitive workloads onto nodes the subject controls.
+  remediation: Leave node updates to the kubelet, the cloud controller and cluster autoscaling.
+  match:
+  - {verbs: [update, patch], resources: [nodes, nodes/status]}
+  scope: cluster
+  when: "!can('*', '*', scope)"
+  tests:
+  - manifests: |
+      apiVersion: rbac.authorization.k8s.io/v1
+      kind: ClusterRole
+      metadata: {name: nodes}
+      rules: [{apiGroups: [""], resources: [nodes], verbs: [patch]}]
+      ---
+      apiVersion: rbac.authorization.k8s.io/v1
+      kind: ClusterRoleBinding
+      metadata: {name: nodes}
+      roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: nodes}
+      subjects: [{kind: User, name: labeller}]
+    expect: [User/labeller]
+
+- id: LIFT-017
+  title: Subject can delete namespaces
+  severity: medium
+  category: availability
+  description: Deleting a namespace deletes everything in it.
+  remediation: Restrict namespace deletion to platform administrators.
+  match:
+  - {verbs: [delete, deletecollection], resources: [namespaces]}
+  scope: cluster
+  when: "!can('*', '*', scope)"
+  tests:
+  - manifests: |
+      apiVersion: rbac.authorization.k8s.io/v1
+      kind: ClusterRole
+      metadata: {name: ns}
+      rules: [{apiGroups: [""], resources: [namespaces], verbs: [delete]}]
+      ---
+      apiVersion: rbac.authorization.k8s.io/v1
+      kind: ClusterRoleBinding
+      metadata: {name: ns}
+      roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: ns}
+      subjects: [{kind: Group, name: developers}]
+    expect: [Group/developers]
+
+- id: LIFT-018
+  title: Subject can change CustomResourceDefinitions
+  severity: medium
+  category: cluster
+  description: Changing or deleting a CRD affects every custom resource of that type, cluster-wide.
+  remediation: Limit CRD changes to the operators that own them.
+  match:
+  - verbs: [create, update, patch, delete]
+    apiGroups: [apiextensions.k8s.io]
+    resources: [customresourcedefinitions]
+  scope: cluster
+  when: "!can('*', '*', scope)"
+  tests:
+  - manifests: |
+      apiVersion: rbac.authorization.k8s.io/v1
+      kind: ClusterRole
+      metadata: {name: crds}
+      rules: [{apiGroups: [apiextensions.k8s.io], resources: [customresourcedefinitions], verbs: [delete]}]
+      ---
+      apiVersion: rbac.authorization.k8s.io/v1
+      kind: ClusterRoleBinding
+      metadata: {name: crds}
+      roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: crds}
+      subjects: [{kind: User, name: dev}]
+    expect: [User/dev]
+
+- id: LIFT-019
+  title: Workload runs as a cluster admin
+  severity: critical
+  category: workloads
+  description: >-
+    Pods run as a service account that is effectively cluster admin. Anyone
+    who compromises one of these pods controls the cluster.
+  remediation: Give the workload a dedicated service account with only the access it needs.
+  match:
+  - {verbs: ["*"], apiGroups: ["*"], resources: ["*"]}
+  scope: cluster
+  when: "subject.kind == 'ServiceAccount' && size(workloads) > 0"
+  tests:
+  - manifests: |
+      apiVersion: rbac.authorization.k8s.io/v1
+      kind: ClusterRole
+      metadata: {name: everything}
+      rules: [{apiGroups: ["*"], resources: ["*"], verbs: ["*"]}]
+      ---
+      apiVersion: rbac.authorization.k8s.io/v1
+      kind: ClusterRoleBinding
+      metadata: {name: ci}
+      roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: everything}
+      subjects: [{kind: ServiceAccount, name: ci, namespace: ci}, {kind: ServiceAccount, name: idle, namespace: ci}]
+      ---
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata: {name: runner, namespace: ci}
+      spec: {template: {spec: {serviceAccountName: ci, containers: [{name: c, image: x}]}}}
+    expect: [ServiceAccount/ci/ci]
+
+- id: LIFT-020
+  title: A namespace's default service account has bindings
+  severity: medium
+  category: workloads
+  description: >-
+    Every pod that does not name a service account runs as default, so its
+    permissions are handed to workloads that never asked for them.
+  remediation: Bind permissions to a dedicated service account and leave default with none.
+  when: "subject.kind == 'ServiceAccount' && subject.name == 'default' && size(subject.bindings) > 0"
+  tests:
+  - manifests: |
+      apiVersion: rbac.authorization.k8s.io/v1
+      kind: RoleBinding
+      metadata: {name: default-view, namespace: app}
+      roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: view}
+      subjects: [{kind: ServiceAccount, name: default, namespace: app}]
+      ---
+      apiVersion: v1
+      kind: ServiceAccount
+      metadata: {name: default, namespace: other}
+    expect: [ServiceAccount/app/default]
