@@ -3,6 +3,7 @@ package cli
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
 	"text/tabwriter"
 
 	"github.com/spf13/cobra"
@@ -15,6 +16,7 @@ import (
 type sourceFlags struct {
 	files            []string
 	defaultNamespace string
+	cluster          string
 }
 
 func (f *sourceFlags) register(cmd *cobra.Command) {
@@ -22,13 +24,26 @@ func (f *sourceFlags) register(cmd *cobra.Command) {
 		"manifest file or directory to read (repeatable; - for stdin)")
 	cmd.Flags().StringVar(&f.defaultNamespace, "default-namespace", "default",
 		"namespace assumed for namespaced objects that have none")
+	cmd.Flags().StringVar(&f.cluster, "cluster", "",
+		"label for this snapshot in output (default: the input paths)")
 }
 
 func (f *sourceFlags) load() (*model.Snapshot, error) {
 	if len(f.files) == 0 {
 		return nil, fmt.Errorf("no input: pass -f <path>")
 	}
-	return ingest.LoadFiles(f.files, ingest.Options{DefaultNamespace: f.defaultNamespace})
+	cluster := f.cluster
+	if cluster == "" {
+		names := make([]string, len(f.files))
+		for i, p := range f.files {
+			names[i] = p
+			if p == "-" {
+				names[i] = "<stdin>"
+			}
+		}
+		cluster = strings.Join(names, ",")
+	}
+	return ingest.LoadFiles(f.files, ingest.Options{DefaultNamespace: f.defaultNamespace, Cluster: cluster})
 }
 
 func newSnapshotCommand() *cobra.Command {

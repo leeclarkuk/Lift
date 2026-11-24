@@ -89,19 +89,20 @@ func (b *Builder) seen(key, origin string) {
 	b.origins[key] = origin
 }
 
-// AddObject adds one decoded Kubernetes object. List objects (kind "List",
-// "*List", or a bare {"items": [...]}) are expanded. Kinds Lift does not use
-// are ignored. origin is used in warnings and errors.
+// AddObject adds one decoded Kubernetes object. List objects (kind "List" or
+// "*List") are expanded, as is a bare {"items": [...]} whose entries are all
+// Kubernetes objects. Kinds Lift does not use are ignored. origin is used in
+// warnings and errors.
 func (b *Builder) AddObject(obj map[string]any, origin string) error {
 	if len(obj) == 0 {
 		return nil
 	}
 	kind, _ := obj["kind"].(string)
-	if items, ok := obj["items"].([]any); ok && (kind == "" || strings.HasSuffix(kind, "List")) {
+	if items, ok := obj["items"].([]any); ok && (strings.HasSuffix(kind, "List") || (kind == "" && allObjects(items))) {
 		for i, it := range items {
 			m, ok := it.(map[string]any)
 			if !ok {
-				return fmt.Errorf("%s: items[%d] is not an object", origin, i)
+				return fmt.Errorf("%s: %s items[%d] is not an object", origin, kind, i)
 			}
 			if err := b.AddObject(m, origin); err != nil {
 				return err
@@ -110,8 +111,9 @@ func (b *Builder) AddObject(obj map[string]any, origin string) error {
 		return nil
 	}
 	u := &unstructured.Unstructured{Object: obj}
-	apiVersion := u.GetAPIVersion()
+	apiVersion, _ := obj["apiVersion"].(string)
 	isRBAC := strings.HasPrefix(apiVersion, rbacv1.GroupName+"/")
+	b.checkAPIVersion(kind, apiVersion, origin)
 
 	switch {
 	case isRBAC && (kind == model.KindRole || kind == model.KindClusterRole):
@@ -124,13 +126,58 @@ func (b *Builder) AddObject(obj map[string]any, origin string) error {
 		name := b.objectName(u, origin)
 		key := "Namespace/" + name
 		b.seen(key, origin)
-		b.nss[key] = model.Namespace{Name: name, Labels: u.GetLabels()}
+		b.nss[key] = model.Namespace{Name: name, Labels: b.labels(u, origin, key)}
 	default:
 		if _, ok := podSpecPaths[kind]; ok && isWorkloadAPIVersion(kind, apiVersion) {
 			b.addWorkload(u, origin)
 		}
 	}
 	return nil
+}
+
+// allObjects reports whether every entry of a bare items list looks like a
+// Kubernetes object, so that unrelated YAML such as a Helm values file with
+// an "items" key is not mistaken for a List.
+func allObjects(items []any) bool {
+	for _, it := range items {
+		m, ok := it.(map[string]any)
+		if !ok {
+			return false
+		}
+		if _, ok := m["kind"].(string); !ok {
+			return false
+		}
+	}
+	return true
+}
+
+// rbacKinds must have apiVersion rbac.authorization.k8s.io/<version>.
+var rbacKinds = map[string]bool{
+	model.KindRole: true, model.KindClusterRole: true,
+	model.KindRoleBinding: true, model.KindClusterRoleBinding: true,
+}
+
+// checkAPIVersion warns about an object Lift would analyse whose apiVersion
+// cannot be right (missing, or the RBAC group without a version), instead of
+// silently dropping it. Other groups that reuse these kind names, such as
+// CRDs, are ignored quietly.
+func (b *Builder) checkAPIVersion(kind, apiVersion, origin string) {
+	_, isWorkload := podSpecPaths[kind]
+	known := rbacKinds[kind] || isWorkload || kind == model.KindServiceAccount || kind == model.KindNamespace
+	if !known {
+		return
+	}
+	bad := apiVersion == ""
+	if rbacKinds[kind] {
+		bad = bad || !strings.Contains(apiVersion, "/") ||
+			(strings.HasPrefix(apiVersion, rbacv1.GroupName) && !strings.HasPrefix(apiVersion, rbacv1.GroupName+"/"))
+	}
+	if bad {
+		if apiVersion == "" {
+			apiVersion = "<missing>"
+		}
+		b.warnf("%s: ignoring %s with apiVersion %s", origin, kind, apiVersion)
+	}
 }
 
 func isWorkloadAPIVersion(kind, apiVersion string) bool {
@@ -144,8 +191,14 @@ func isWorkloadAPIVersion(kind, apiVersion string) bool {
 	}
 }
 
+// decodeInto converts u into a typed object. Labels and annotations are
+// left out (Builder.labels reads labels for every kind) so that a malformed
+// label value is a warning instead of failing the whole load.
 func decodeInto(u *unstructured.Unstructured, out any) error {
-	raw, err := json.Marshal(u.Object)
+	c := u.DeepCopy()
+	unstructured.RemoveNestedField(c.Object, "metadata", "labels")
+	unstructured.RemoveNestedField(c.Object, "metadata", "annotations")
+	raw, err := json.Marshal(c.Object)
 	if err != nil {
 		return err
 	}
@@ -167,17 +220,43 @@ func (b *Builder) objectName(u *unstructured.Unstructured, origin string) string
 	return fmt.Sprintf("<unnamed-%d>", b.unnamed)
 }
 
-// automount reads an optional automountServiceAccountToken field, warning
-// when it is present but not a boolean.
-func (b *Builder) automount(u *unstructured.Unstructured, origin, what string, path ...string) *bool {
-	// NestedBool reports a wrongly typed value as "not found", so read the
-	// raw field to tell the two apart.
-	raw, found, err := unstructured.NestedFieldNoCopy(u.Object, path...)
+// labels reads metadata.labels the same way for every kind, converting
+// non-string values (which the API server would reject) with a warning.
+func (b *Builder) labels(u *unstructured.Unstructured, origin, what string) map[string]string {
+	raw, found, err := unstructured.NestedFieldNoCopy(u.Object, "metadata", "labels")
+	if err != nil {
+		b.warnf("%s: %s has malformed metadata; ignoring its labels", origin, what)
+		return nil
+	}
+	if !found || raw == nil {
+		return nil
+	}
+	m, ok := raw.(map[string]any)
+	if !ok {
+		b.warnf("%s: %s metadata.labels is not a map; ignoring it", origin, what)
+		return nil
+	}
+	out := make(map[string]string, len(m))
+	for k, v := range m {
+		s, ok := v.(string)
+		if !ok {
+			s = fmt.Sprint(v)
+			b.warnf("%s: %s label %q has a non-string value; using %q", origin, what, k, s)
+		}
+		out[k] = s
+	}
+	return out
+}
+
+// automount reads an optional automountServiceAccountToken field from m,
+// warning when it is present but not a boolean.
+func (b *Builder) automount(m map[string]any, origin, what string) *bool {
+	raw, found := m["automountServiceAccountToken"]
 	if !found || raw == nil {
 		return nil
 	}
 	v, ok := raw.(bool)
-	if err != nil || !ok {
+	if !ok {
 		b.warnf("%s: %s has a non-boolean automountServiceAccountToken; treating it as unset (Kubernetes defaults to true)", origin, what)
 		return nil
 	}
@@ -189,7 +268,8 @@ func (b *Builder) addRole(u *unstructured.Unstructured, origin string) error {
 	if err := decodeInto(u, &cr); err != nil {
 		return fmt.Errorf("%s: decoding %s %q: %w", origin, u.GetKind(), u.GetName(), err)
 	}
-	r := model.Role{Kind: u.GetKind(), Name: b.objectName(u, origin), Labels: cr.Labels}
+	r := model.Role{Kind: u.GetKind(), Name: b.objectName(u, origin)}
+	r.Labels = b.labels(u, origin, r.Kind+"/"+r.Name)
 	if r.Kind == model.KindRole {
 		r.Namespace = cr.Namespace
 		if r.Namespace == "" {
@@ -221,9 +301,9 @@ func (b *Builder) addBinding(u *unstructured.Unstructured, origin string) error 
 	bd := model.Binding{
 		Kind:    u.GetKind(),
 		Name:    b.objectName(u, origin),
-		Labels:  rb.Labels,
 		RoleRef: model.RoleRef{Kind: rb.RoleRef.Kind, Name: rb.RoleRef.Name},
 	}
+	bd.Labels = b.labels(u, origin, bd.Kind+"/"+bd.Name)
 	if bd.Kind == model.KindRoleBinding {
 		bd.Namespace = rb.Namespace
 		if bd.Namespace == "" {
@@ -254,11 +334,12 @@ func (b *Builder) addBinding(u *unstructured.Unstructured, origin string) error 
 }
 
 func (b *Builder) addServiceAccount(u *unstructured.Unstructured, origin string) {
-	sa := model.ServiceAccount{Name: b.objectName(u, origin), Namespace: u.GetNamespace(), Labels: u.GetLabels()}
+	sa := model.ServiceAccount{Name: b.objectName(u, origin), Namespace: u.GetNamespace()}
 	if sa.Namespace == "" {
 		sa.Namespace = b.opts.defaultNamespace()
 	}
-	sa.AutomountToken = b.automount(u, origin, sa.Key(), "automountServiceAccountToken")
+	sa.Labels = b.labels(u, origin, sa.Key())
+	sa.AutomountToken = b.automount(u.Object, origin, sa.Key())
 	b.seen(sa.Key(), origin)
 	b.sas[sa.Key()] = sa
 }
@@ -269,16 +350,36 @@ func (b *Builder) addWorkload(u *unstructured.Unstructured, origin string) {
 		w.Namespace = b.opts.defaultNamespace()
 	}
 	path := podSpecPaths[w.Kind]
-	sa, _, _ := unstructured.NestedString(u.Object, append(append([]string{}, path...), "serviceAccountName")...)
-	if sa == "" {
-		// Deprecated alias still honoured by the API server.
-		sa, _, _ = unstructured.NestedString(u.Object, append(append([]string{}, path...), "serviceAccount")...)
+	spec := map[string]any{}
+	if raw, found, err := unstructured.NestedFieldNoCopy(u.Object, path...); err != nil {
+		b.warnf("%s: %s has a malformed pod template at %s; assuming service account %q",
+			origin, w.Key(), strings.Join(path, "."), "default")
+	} else if found {
+		if m, ok := raw.(map[string]any); ok {
+			spec = m
+		} else {
+			b.warnf("%s: %s %s is not an object; assuming service account %q",
+				origin, w.Key(), strings.Join(path, "."), "default")
+		}
 	}
-	if sa == "" {
-		sa = "default"
+	// serviceAccount is the deprecated alias, still honoured by the API server.
+	w.ServiceAccount = "default"
+	for _, field := range []string{"serviceAccountName", "serviceAccount"} {
+		raw, found := spec[field]
+		if !found || raw == nil {
+			continue
+		}
+		name, ok := raw.(string)
+		if !ok {
+			b.warnf("%s: %s %s is not a string; ignoring it", origin, w.Key(), field)
+			continue
+		}
+		if name != "" {
+			w.ServiceAccount = name
+			break
+		}
 	}
-	w.ServiceAccount = sa
-	w.AutomountToken = b.automount(u, origin, w.Key(), append(append([]string{}, path...), "automountServiceAccountToken")...)
+	w.AutomountToken = b.automount(spec, origin, w.Key())
 	entry := workloadEntry{w: w}
 	for _, ref := range u.GetOwnerReferences() {
 		if ref.Controller != nil && *ref.Controller {

@@ -275,3 +275,175 @@ func TestEmptyCollectionsMarshalAsArrays(t *testing.T) {
 		t.Errorf("empty collections should be [], got %s", b)
 	}
 }
+
+// writeTree creates files under a temp dir and returns it.
+func writeTree(t *testing.T, files map[string]string) string {
+	t.Helper()
+	dir := t.TempDir()
+	for name, body := range files {
+		p := filepath.Join(dir, name)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return dir
+}
+
+const saManifest = "apiVersion: v1\nkind: ServiceAccount\nmetadata: {name: a, namespace: x}\n"
+
+func hasWarning(s *model.Snapshot, substr string) bool {
+	for _, w := range s.Warnings {
+		if strings.Contains(w, substr) {
+			return true
+		}
+	}
+	return false
+}
+
+func TestWalkSkipsBadSymlinks(t *testing.T) {
+	dir := writeTree(t, map[string]string{"ok.yaml": saManifest, "sub/x.txt": ""})
+	if err := os.Symlink(filepath.Join(dir, "missing.yaml"), filepath.Join(dir, "old.yaml")); err != nil {
+		t.Skipf("symlinks unsupported: %v", err)
+	}
+	if err := os.Symlink(filepath.Join(dir, "sub"), filepath.Join(dir, "charts.yaml")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(dir, "ok.yaml"), filepath.Join(dir, "linked.yml")); err != nil {
+		t.Fatal(err)
+	}
+	s, err := LoadFiles([]string{dir}, Options{})
+	if err != nil {
+		t.Fatalf("bad symlinks must not abort the load: %v", err)
+	}
+	if !hasWarning(s, "broken symlink") || !hasWarning(s, "symlink to a directory") {
+		t.Errorf("warnings = %v", s.Warnings)
+	}
+	if len(s.ServiceAccounts) != 1 {
+		t.Errorf("the file and its symlink are the same object: %+v", s.ServiceAccounts)
+	}
+}
+
+func TestWalkSkipsHiddenFiles(t *testing.T) {
+	dir := writeTree(t, map[string]string{
+		"rbac.yaml":              saManifest,
+		".pre-commit-hooks.yaml": "- id: x\n  name: y\n",
+	})
+	s, err := LoadFiles([]string{dir}, Options{})
+	if err != nil {
+		t.Fatalf("hidden files should be skipped: %v", err)
+	}
+	if len(s.ServiceAccounts) != 1 || len(s.Warnings) != 0 {
+		t.Errorf("sas=%v warnings=%v", s.ServiceAccounts, s.Warnings)
+	}
+	// An explicitly named hidden file is still read.
+	if _, err := LoadFiles([]string{filepath.Join(dir, ".pre-commit-hooks.yaml")}, Options{}); err == nil {
+		t.Error("an explicitly named non-manifest file should fail")
+	}
+}
+
+func TestWalkSkipsNonManifestYAML(t *testing.T) {
+	dir := writeTree(t, map[string]string{
+		"templates/sa.yaml": saManifest,
+		"values.yaml":       "items: [foo, bar]\nreplicas: 3\n",
+		"config.yaml":       "- just\n- a list\n",
+	})
+	s, err := LoadFiles([]string{dir}, Options{})
+	if err != nil {
+		t.Fatalf("non-manifest YAML in a walked directory must not abort: %v", err)
+	}
+	if len(s.ServiceAccounts) != 1 {
+		t.Errorf("sas = %+v", s.ServiceAccounts)
+	}
+	if !hasWarning(s, "config.yaml: not a Kubernetes manifest") {
+		t.Errorf("warnings = %v", s.Warnings)
+	}
+	if hasWarning(s, "values.yaml") {
+		t.Errorf("a values file with an items key is simply not a List: %v", s.Warnings)
+	}
+}
+
+func TestSuspiciousAPIVersionWarns(t *testing.T) {
+	s := loadString(t, `
+kind: ClusterRoleBinding
+metadata: {name: no-version}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: cluster-admin}
+subjects: [{kind: User, name: x}]
+---
+apiVersion: rbac.authorization.k8s.io
+kind: Role
+metadata: {name: no-slash}
+---
+apiVersion: iam.example.io/v1
+kind: Role
+metadata: {name: some-crd}
+`)
+	if len(s.Bindings)+len(s.Roles) != 0 {
+		t.Errorf("objects with a bad apiVersion are not analysed")
+	}
+	if !hasWarning(s, "ignoring ClusterRoleBinding with apiVersion <missing>") ||
+		!hasWarning(s, "ignoring Role with apiVersion rbac.authorization.k8s.io") {
+		t.Errorf("warnings = %v", s.Warnings)
+	}
+	if hasWarning(s, "iam.example.io") {
+		t.Errorf("a CRD reusing the Role kind should be ignored quietly: %v", s.Warnings)
+	}
+}
+
+func TestLabelsHandledConsistently(t *testing.T) {
+	s := loadString(t, `
+apiVersion: v1
+kind: Namespace
+metadata: {name: ns, labels: {team: platform, tier: 1}}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: cr, labels: {team: platform, tier: 1}}
+`)
+	if len(s.Roles) != 1 || s.Roles[0].Labels["tier"] != "1" {
+		t.Errorf("ClusterRole labels = %+v", s.Roles)
+	}
+	if len(s.Namespaces) != 1 || s.Namespaces[0].Labels["tier"] != "1" || s.Namespaces[0].Labels["team"] != "platform" {
+		t.Errorf("Namespace labels = %+v", s.Namespaces)
+	}
+	if len(s.Warnings) != 2 || !hasWarning(s, "non-string value") {
+		t.Errorf("warnings = %v", s.Warnings)
+	}
+}
+
+func TestFlowMappingYAML(t *testing.T) {
+	s := loadString(t, "{apiVersion: v1, kind: ServiceAccount, metadata: {name: b, namespace: x}}\n")
+	if len(s.ServiceAccounts) != 1 {
+		t.Errorf("flow-mapping YAML should parse: %+v", s)
+	}
+	j := loadString(t, `{"apiVersion": "v1", "kind": "ServiceAccount", "metadata": {"name": "c", "namespace": "x"}}`)
+	if len(j.ServiceAccounts) != 1 {
+		t.Errorf("JSON should still parse: %+v", j)
+	}
+}
+
+func TestMalformedPodSpecWarns(t *testing.T) {
+	s := loadString(t, `
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: bad-template, namespace: a}
+spec: {template: oops}
+---
+apiVersion: v1
+kind: Pod
+metadata: {name: bad-sa, namespace: a}
+spec: {serviceAccountName: 123, serviceAccount: legacy}
+`)
+	var got []string
+	for _, w := range s.Workloads {
+		got = append(got, w.Key()+"→"+w.ServiceAccount)
+	}
+	if g := strings.Join(got, ","); g != "Deployment/a/bad-template→default,Pod/a/bad-sa→legacy" {
+		t.Errorf("workloads = %s", g)
+	}
+	if !hasWarning(s, "malformed pod template") || !hasWarning(s, "serviceAccountName is not a string") {
+		t.Errorf("warnings = %v", s.Warnings)
+	}
+}

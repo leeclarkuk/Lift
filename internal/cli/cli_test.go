@@ -32,6 +32,16 @@ func TestSnapshotJSON(t *testing.T) {
 	if len(s.Roles) != 3 {
 		t.Errorf("roles = %d, want 3", len(s.Roles))
 	}
+	if s.Cluster != "../../testdata/ingest/multi.yaml" {
+		t.Errorf("cluster label should default to the input path, got %q", s.Cluster)
+	}
+	out, _, err = run(t, "snapshot", "-o", "json", "--cluster", "prod-eu", "-f", "../../testdata/ingest/multi.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal([]byte(out), &s); err != nil || s.Cluster != "prod-eu" {
+		t.Errorf("--cluster not applied: %q %v", s.Cluster, err)
+	}
 }
 
 func TestSnapshotSummaryWarnsOnStderr(t *testing.T) {

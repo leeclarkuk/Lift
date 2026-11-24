@@ -8,7 +8,7 @@ builds:
     flags: [-trimpath]
     ldflags:
       - -s -w
-      - -X github.com/leeclarkuk/Lift/internal/version.Version={{.Version}}
+      - -X github.com/leeclarkuk/Lift/internal/version.Version={{.Tag}}
       - -X github.com/leeclarkuk/Lift/internal/version.Commit={{.ShortCommit}}
       - -X github.com/leeclarkuk/Lift/internal/version.Date={{.Date}}
     goos: [linux, darwin, windows]
