@@ -1,0 +1,98 @@
+# eve may impersonate user frank; frank may impersonate eve (cycle) and
+# holds token-request for sa ops/robot only; robot can read nodes.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: imp-frank}
+rules:
+- apiGroups: [""]
+  resources: ["users"]
+  resourceNames: ["frank"]
+  verbs: ["impersonate"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: eve-imp}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: imp-frank}
+subjects: [{kind: User, name: eve}]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: imp-eve}
+rules:
+- apiGroups: [""]
+  resources: ["users"]
+  resourceNames: ["eve"]
+  verbs: ["impersonate"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: frank-imp}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: imp-eve}
+subjects: [{kind: User, name: frank}]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: robot-token, namespace: ops}
+rules:
+- apiGroups: [""]
+  resources: ["serviceaccounts/token"]
+  resourceNames: ["robot"]
+  verbs: ["create"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: frank-token, namespace: ops}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: robot-token}
+subjects: [{kind: User, name: frank}]
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: robot, namespace: ops}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: other, namespace: ops}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: node-reader}
+rules:
+- apiGroups: [""]
+  resources: ["nodes"]
+  verbs: ["list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: robot-nodes}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: node-reader}
+subjects: [{kind: ServiceAccount, name: robot, namespace: ops}]
+---
+# grace can impersonate any user and group → system:masters
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: imp-all}
+rules:
+- apiGroups: [""]
+  resources: ["users", "groups"]
+  verbs: ["impersonate"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: grace-imp}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: imp-all}
+subjects: [{kind: User, name: grace}]
+---
+# heidi can impersonate groups but no users: not enough on its own.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: imp-groups}
+rules:
+- apiGroups: [""]
+  resources: ["groups"]
+  verbs: ["impersonate"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: heidi-imp}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: imp-groups}
+subjects: [{kind: User, name: heidi}]

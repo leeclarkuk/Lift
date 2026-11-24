@@ -30,7 +30,7 @@ func NewRootCommand(name string, out, errOut io.Writer) *cobra.Command {
 	}
 	root.SetOut(out)
 	root.SetErr(errOut)
-	root.AddCommand(newVersionCommand(), newSnapshotCommand())
+	root.AddCommand(newVersionCommand(), newSnapshotCommand(), newWhoCanCommand(), newCanCommand(), newExplainCommand())
 	return root
 }
 

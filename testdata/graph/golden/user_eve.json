@@ -1,0 +1,236 @@
+{
+  "subject": {
+    "kind": "User",
+    "name": "eve"
+  },
+  "grants": [
+    {
+      "rule": {
+        "apiGroups": [
+          ""
+        ],
+        "resources": [
+          "users"
+        ],
+        "resourceNames": [
+          "frank"
+        ],
+        "verbs": [
+          "impersonate"
+        ]
+      },
+      "path": [
+        {
+          "kind": "binding",
+          "ref": "ClusterRoleBinding/eve-imp"
+        },
+        {
+          "kind": "role",
+          "ref": "ClusterRole/imp-frank"
+        }
+      ]
+    },
+    {
+      "rule": {
+        "apiGroups": [
+          ""
+        ],
+        "resources": [
+          "users"
+        ],
+        "resourceNames": [
+          "eve"
+        ],
+        "verbs": [
+          "impersonate"
+        ]
+      },
+      "path": [
+        {
+          "kind": "act-as",
+          "ref": "User/frank",
+          "technique": "impersonate",
+          "via": [
+            {
+              "kind": "binding",
+              "ref": "ClusterRoleBinding/eve-imp"
+            },
+            {
+              "kind": "role",
+              "ref": "ClusterRole/imp-frank"
+            }
+          ]
+        },
+        {
+          "kind": "binding",
+          "ref": "ClusterRoleBinding/frank-imp"
+        },
+        {
+          "kind": "role",
+          "ref": "ClusterRole/imp-eve"
+        }
+      ]
+    },
+    {
+      "rule": {
+        "apiGroups": [
+          ""
+        ],
+        "resources": [
+          "serviceaccounts/token"
+        ],
+        "resourceNames": [
+          "robot"
+        ],
+        "verbs": [
+          "create"
+        ]
+      },
+      "namespace": "ops",
+      "path": [
+        {
+          "kind": "act-as",
+          "ref": "User/frank",
+          "technique": "impersonate",
+          "via": [
+            {
+              "kind": "binding",
+              "ref": "ClusterRoleBinding/eve-imp"
+            },
+            {
+              "kind": "role",
+              "ref": "ClusterRole/imp-frank"
+            }
+          ]
+        },
+        {
+          "kind": "binding",
+          "ref": "RoleBinding/ops/frank-token"
+        },
+        {
+          "kind": "role",
+          "ref": "Role/ops/robot-token"
+        }
+      ]
+    },
+    {
+      "rule": {
+        "apiGroups": [
+          ""
+        ],
+        "resources": [
+          "nodes"
+        ],
+        "verbs": [
+          "list"
+        ]
+      },
+      "path": [
+        {
+          "kind": "act-as",
+          "ref": "User/frank",
+          "technique": "impersonate",
+          "via": [
+            {
+              "kind": "binding",
+              "ref": "ClusterRoleBinding/eve-imp"
+            },
+            {
+              "kind": "role",
+              "ref": "ClusterRole/imp-frank"
+            }
+          ]
+        },
+        {
+          "kind": "act-as",
+          "ref": "ServiceAccount/ops/robot",
+          "technique": "token-request",
+          "namespace": "ops",
+          "via": [
+            {
+              "kind": "binding",
+              "ref": "RoleBinding/ops/frank-token"
+            },
+            {
+              "kind": "role",
+              "ref": "Role/ops/robot-token"
+            }
+          ]
+        },
+        {
+          "kind": "binding",
+          "ref": "ClusterRoleBinding/robot-nodes"
+        },
+        {
+          "kind": "role",
+          "ref": "ClusterRole/node-reader"
+        }
+      ]
+    }
+  ],
+  "reaches": [
+    {
+      "subject": {
+        "kind": "User",
+        "name": "frank"
+      },
+      "path": [
+        {
+          "kind": "act-as",
+          "ref": "User/frank",
+          "technique": "impersonate",
+          "via": [
+            {
+              "kind": "binding",
+              "ref": "ClusterRoleBinding/eve-imp"
+            },
+            {
+              "kind": "role",
+              "ref": "ClusterRole/imp-frank"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "subject": {
+        "kind": "ServiceAccount",
+        "name": "robot",
+        "namespace": "ops"
+      },
+      "path": [
+        {
+          "kind": "act-as",
+          "ref": "User/frank",
+          "technique": "impersonate",
+          "via": [
+            {
+              "kind": "binding",
+              "ref": "ClusterRoleBinding/eve-imp"
+            },
+            {
+              "kind": "role",
+              "ref": "ClusterRole/imp-frank"
+            }
+          ]
+        },
+        {
+          "kind": "act-as",
+          "ref": "ServiceAccount/ops/robot",
+          "technique": "token-request",
+          "namespace": "ops",
+          "via": [
+            {
+              "kind": "binding",
+              "ref": "RoleBinding/ops/frank-token"
+            },
+            {
+              "kind": "role",
+              "ref": "Role/ops/robot-token"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

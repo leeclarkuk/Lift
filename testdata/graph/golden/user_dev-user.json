@@ -1,0 +1,1023 @@
+{
+  "subject": {
+    "kind": "User",
+    "name": "dev-user"
+  },
+  "grants": [
+    {
+      "rule": {
+        "apiGroups": [
+          "apps"
+        ],
+        "resources": [
+          "deployments"
+        ],
+        "verbs": [
+          "create"
+        ]
+      },
+      "namespace": "ci",
+      "path": [
+        {
+          "kind": "binding",
+          "ref": "RoleBinding/ci/dev-deploys"
+        },
+        {
+          "kind": "role",
+          "ref": "Role/ci/deployer"
+        }
+      ]
+    },
+    {
+      "rule": {
+        "apiGroups": [
+          "*"
+        ],
+        "resources": [
+          "*"
+        ],
+        "verbs": [
+          "*"
+        ]
+      },
+      "path": [
+        {
+          "kind": "act-as",
+          "ref": "ServiceAccount/ci/deployer",
+          "technique": "create-workload",
+          "namespace": "ci",
+          "via": [
+            {
+              "kind": "binding",
+              "ref": "RoleBinding/ci/dev-deploys"
+            },
+            {
+              "kind": "role",
+              "ref": "Role/ci/deployer"
+            }
+          ]
+        },
+        {
+          "kind": "binding",
+          "ref": "ClusterRoleBinding/deployer-admin"
+        },
+        {
+          "kind": "role",
+          "ref": "ClusterRole/cluster-admin"
+        }
+      ]
+    },
+    {
+      "rule": {
+        "verbs": [
+          "*"
+        ],
+        "nonResourceURLs": [
+          "*"
+        ]
+      },
+      "path": [
+        {
+          "kind": "act-as",
+          "ref": "ServiceAccount/ci/deployer",
+          "technique": "create-workload",
+          "namespace": "ci",
+          "via": [
+            {
+              "kind": "binding",
+              "ref": "RoleBinding/ci/dev-deploys"
+            },
+            {
+              "kind": "role",
+              "ref": "Role/ci/deployer"
+            }
+          ]
+        },
+        {
+          "kind": "binding",
+          "ref": "ClusterRoleBinding/deployer-admin"
+        },
+        {
+          "kind": "role",
+          "ref": "ClusterRole/cluster-admin"
+        }
+      ]
+    },
+    {
+      "rule": {
+        "apiGroups": [
+          ""
+        ],
+        "resources": [
+          "users"
+        ],
+        "resourceNames": [
+          "frank"
+        ],
+        "verbs": [
+          "impersonate"
+        ]
+      },
+      "path": [
+        {
+          "kind": "act-as",
+          "ref": "ServiceAccount/ci/deployer",
+          "technique": "create-workload",
+          "namespace": "ci",
+          "via": [
+            {
+              "kind": "binding",
+              "ref": "RoleBinding/ci/dev-deploys"
+            },
+            {
+              "kind": "role",
+              "ref": "Role/ci/deployer"
+            }
+          ]
+        },
+        {
+          "kind": "act-as",
+          "ref": "User/eve",
+          "technique": "impersonate",
+          "via": [
+            {
+              "kind": "binding",
+              "ref": "ClusterRoleBinding/deployer-admin"
+            },
+            {
+              "kind": "role",
+              "ref": "ClusterRole/cluster-admin"
+            }
+          ]
+        },
+        {
+          "kind": "binding",
+          "ref": "ClusterRoleBinding/eve-imp"
+        },
+        {
+          "kind": "role",
+          "ref": "ClusterRole/imp-frank"
+        }
+      ]
+    },
+    {
+      "rule": {
+        "apiGroups": [
+          ""
+        ],
+        "resources": [
+          "users"
+        ],
+        "resourceNames": [
+          "eve"
+        ],
+        "verbs": [
+          "impersonate"
+        ]
+      },
+      "path": [
+        {
+          "kind": "act-as",
+          "ref": "ServiceAccount/ci/deployer",
+          "technique": "create-workload",
+          "namespace": "ci",
+          "via": [
+            {
+              "kind": "binding",
+              "ref": "RoleBinding/ci/dev-deploys"
+            },
+            {
+              "kind": "role",
+              "ref": "Role/ci/deployer"
+            }
+          ]
+        },
+        {
+          "kind": "act-as",
+          "ref": "User/frank",
+          "technique": "impersonate",
+          "via": [
+            {
+              "kind": "binding",
+              "ref": "ClusterRoleBinding/deployer-admin"
+            },
+            {
+              "kind": "role",
+              "ref": "ClusterRole/cluster-admin"
+            }
+          ]
+        },
+        {
+          "kind": "binding",
+          "ref": "ClusterRoleBinding/frank-imp"
+        },
+        {
+          "kind": "role",
+          "ref": "ClusterRole/imp-eve"
+        }
+      ]
+    },
+    {
+      "rule": {
+        "apiGroups": [
+          ""
+        ],
+        "resources": [
+          "serviceaccounts/token"
+        ],
+        "resourceNames": [
+          "robot"
+        ],
+        "verbs": [
+          "create"
+        ]
+      },
+      "namespace": "ops",
+      "path": [
+        {
+          "kind": "act-as",
+          "ref": "ServiceAccount/ci/deployer",
+          "technique": "create-workload",
+          "namespace": "ci",
+          "via": [
+            {
+              "kind": "binding",
+              "ref": "RoleBinding/ci/dev-deploys"
+            },
+            {
+              "kind": "role",
+              "ref": "Role/ci/deployer"
+            }
+          ]
+        },
+        {
+          "kind": "act-as",
+          "ref": "User/frank",
+          "technique": "impersonate",
+          "via": [
+            {
+              "kind": "binding",
+              "ref": "ClusterRoleBinding/deployer-admin"
+            },
+            {
+              "kind": "role",
+              "ref": "ClusterRole/cluster-admin"
+            }
+          ]
+        },
+        {
+          "kind": "binding",
+          "ref": "RoleBinding/ops/frank-token"
+        },
+        {
+          "kind": "role",
+          "ref": "Role/ops/robot-token"
+        }
+      ]
+    },
+    {
+      "rule": {
+        "apiGroups": [
+          ""
+        ],
+        "resources": [
+          "users",
+          "groups"
+        ],
+        "verbs": [
+          "impersonate"
+        ]
+      },
+      "path": [
+        {
+          "kind": "act-as",
+          "ref": "ServiceAccount/ci/deployer",
+          "technique": "create-workload",
+          "namespace": "ci",
+          "via": [
+            {
+              "kind": "binding",
+              "ref": "RoleBinding/ci/dev-deploys"
+            },
+            {
+              "kind": "role",
+              "ref": "Role/ci/deployer"
+            }
+          ]
+        },
+        {
+          "kind": "act-as",
+          "ref": "User/grace",
+          "technique": "impersonate",
+          "via": [
+            {
+              "kind": "binding",
+              "ref": "ClusterRoleBinding/deployer-admin"
+            },
+            {
+              "kind": "role",
+              "ref": "ClusterRole/cluster-admin"
+            }
+          ]
+        },
+        {
+          "kind": "binding",
+          "ref": "ClusterRoleBinding/grace-imp"
+        },
+        {
+          "kind": "role",
+          "ref": "ClusterRole/imp-all"
+        }
+      ]
+    },
+    {
+      "rule": {
+        "apiGroups": [
+          ""
+        ],
+        "resources": [
+          "groups"
+        ],
+        "verbs": [
+          "impersonate"
+        ]
+      },
+      "path": [
+        {
+          "kind": "act-as",
+          "ref": "ServiceAccount/ci/deployer",
+          "technique": "create-workload",
+          "namespace": "ci",
+          "via": [
+            {
+              "kind": "binding",
+              "ref": "RoleBinding/ci/dev-deploys"
+            },
+            {
+              "kind": "role",
+              "ref": "Role/ci/deployer"
+            }
+          ]
+        },
+        {
+          "kind": "act-as",
+          "ref": "User/heidi",
+          "technique": "impersonate",
+          "via": [
+            {
+              "kind": "binding",
+              "ref": "ClusterRoleBinding/deployer-admin"
+            },
+            {
+              "kind": "role",
+              "ref": "ClusterRole/cluster-admin"
+            }
+          ]
+        },
+        {
+          "kind": "binding",
+          "ref": "ClusterRoleBinding/heidi-imp"
+        },
+        {
+          "kind": "role",
+          "ref": "ClusterRole/imp-groups"
+        }
+      ]
+    },
+    {
+      "rule": {
+        "apiGroups": [
+          ""
+        ],
+        "resources": [
+          "pods/exec"
+        ],
+        "verbs": [
+          "create"
+        ]
+      },
+      "namespace": "prod",
+      "path": [
+        {
+          "kind": "act-as",
+          "ref": "ServiceAccount/ci/deployer",
+          "technique": "create-workload",
+          "namespace": "ci",
+          "via": [
+            {
+              "kind": "binding",
+              "ref": "RoleBinding/ci/dev-deploys"
+            },
+            {
+              "kind": "role",
+              "ref": "Role/ci/deployer"
+            }
+          ]
+        },
+        {
+          "kind": "act-as",
+          "ref": "User/ops",
+          "technique": "impersonate",
+          "via": [
+            {
+              "kind": "binding",
+              "ref": "ClusterRoleBinding/deployer-admin"
+            },
+            {
+              "kind": "role",
+              "ref": "ClusterRole/cluster-admin"
+            }
+          ]
+        },
+        {
+          "kind": "binding",
+          "ref": "RoleBinding/prod/ops-exec"
+        },
+        {
+          "kind": "role",
+          "ref": "Role/prod/exec"
+        }
+      ]
+    },
+    {
+      "rule": {
+        "apiGroups": [
+          ""
+        ],
+        "resources": [
+          "nodes"
+        ],
+        "verbs": [
+          "list"
+        ]
+      },
+      "path": [
+        {
+          "kind": "act-as",
+          "ref": "ServiceAccount/ci/deployer",
+          "technique": "create-workload",
+          "namespace": "ci",
+          "via": [
+            {
+              "kind": "binding",
+              "ref": "RoleBinding/ci/dev-deploys"
+            },
+            {
+              "kind": "role",
+              "ref": "Role/ci/deployer"
+            }
+          ]
+        },
+        {
+          "kind": "act-as",
+          "ref": "ServiceAccount/ops/robot",
+          "technique": "impersonate",
+          "namespace": "ops",
+          "via": [
+            {
+              "kind": "binding",
+              "ref": "ClusterRoleBinding/deployer-admin"
+            },
+            {
+              "kind": "role",
+              "ref": "ClusterRole/cluster-admin"
+            }
+          ]
+        },
+        {
+          "kind": "binding",
+          "ref": "ClusterRoleBinding/robot-nodes"
+        },
+        {
+          "kind": "role",
+          "ref": "ClusterRole/node-reader"
+        }
+      ]
+    },
+    {
+      "rule": {
+        "apiGroups": [
+          ""
+        ],
+        "resources": [
+          "secrets"
+        ],
+        "resourceNames": [
+          "tls-cert"
+        ],
+        "verbs": [
+          "get"
+        ]
+      },
+      "namespace": "prod",
+      "path": [
+        {
+          "kind": "act-as",
+          "ref": "ServiceAccount/ci/deployer",
+          "technique": "create-workload",
+          "namespace": "ci",
+          "via": [
+            {
+              "kind": "binding",
+              "ref": "RoleBinding/ci/dev-deploys"
+            },
+            {
+              "kind": "role",
+              "ref": "Role/ci/deployer"
+            }
+          ]
+        },
+        {
+          "kind": "act-as",
+          "ref": "ServiceAccount/prod/web",
+          "technique": "impersonate",
+          "namespace": "prod",
+          "via": [
+            {
+              "kind": "binding",
+              "ref": "ClusterRoleBinding/deployer-admin"
+            },
+            {
+              "kind": "role",
+              "ref": "ClusterRole/cluster-admin"
+            }
+          ]
+        },
+        {
+          "kind": "binding",
+          "ref": "RoleBinding/prod/web-secrets"
+        },
+        {
+          "kind": "role",
+          "ref": "Role/prod/secret-get"
+        }
+      ]
+    }
+  ],
+  "reaches": [
+    {
+      "subject": {
+        "kind": "ServiceAccount",
+        "name": "deployer",
+        "namespace": "ci"
+      },
+      "path": [
+        {
+          "kind": "act-as",
+          "ref": "ServiceAccount/ci/deployer",
+          "technique": "create-workload",
+          "namespace": "ci",
+          "via": [
+            {
+              "kind": "binding",
+              "ref": "RoleBinding/ci/dev-deploys"
+            },
+            {
+              "kind": "role",
+              "ref": "Role/ci/deployer"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "subject": {
+        "kind": "User",
+        "name": "eve"
+      },
+      "path": [
+        {
+          "kind": "act-as",
+          "ref": "ServiceAccount/ci/deployer",
+          "technique": "create-workload",
+          "namespace": "ci",
+          "via": [
+            {
+              "kind": "binding",
+              "ref": "RoleBinding/ci/dev-deploys"
+            },
+            {
+              "kind": "role",
+              "ref": "Role/ci/deployer"
+            }
+          ]
+        },
+        {
+          "kind": "act-as",
+          "ref": "User/eve",
+          "technique": "impersonate",
+          "via": [
+            {
+              "kind": "binding",
+              "ref": "ClusterRoleBinding/deployer-admin"
+            },
+            {
+              "kind": "role",
+              "ref": "ClusterRole/cluster-admin"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "subject": {
+        "kind": "User",
+        "name": "frank"
+      },
+      "path": [
+        {
+          "kind": "act-as",
+          "ref": "ServiceAccount/ci/deployer",
+          "technique": "create-workload",
+          "namespace": "ci",
+          "via": [
+            {
+              "kind": "binding",
+              "ref": "RoleBinding/ci/dev-deploys"
+            },
+            {
+              "kind": "role",
+              "ref": "Role/ci/deployer"
+            }
+          ]
+        },
+        {
+          "kind": "act-as",
+          "ref": "User/frank",
+          "technique": "impersonate",
+          "via": [
+            {
+              "kind": "binding",
+              "ref": "ClusterRoleBinding/deployer-admin"
+            },
+            {
+              "kind": "role",
+              "ref": "ClusterRole/cluster-admin"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "subject": {
+        "kind": "User",
+        "name": "grace"
+      },
+      "path": [
+        {
+          "kind": "act-as",
+          "ref": "ServiceAccount/ci/deployer",
+          "technique": "create-workload",
+          "namespace": "ci",
+          "via": [
+            {
+              "kind": "binding",
+              "ref": "RoleBinding/ci/dev-deploys"
+            },
+            {
+              "kind": "role",
+              "ref": "Role/ci/deployer"
+            }
+          ]
+        },
+        {
+          "kind": "act-as",
+          "ref": "User/grace",
+          "technique": "impersonate",
+          "via": [
+            {
+              "kind": "binding",
+              "ref": "ClusterRoleBinding/deployer-admin"
+            },
+            {
+              "kind": "role",
+              "ref": "ClusterRole/cluster-admin"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "subject": {
+        "kind": "User",
+        "name": "heidi"
+      },
+      "path": [
+        {
+          "kind": "act-as",
+          "ref": "ServiceAccount/ci/deployer",
+          "technique": "create-workload",
+          "namespace": "ci",
+          "via": [
+            {
+              "kind": "binding",
+              "ref": "RoleBinding/ci/dev-deploys"
+            },
+            {
+              "kind": "role",
+              "ref": "Role/ci/deployer"
+            }
+          ]
+        },
+        {
+          "kind": "act-as",
+          "ref": "User/heidi",
+          "technique": "impersonate",
+          "via": [
+            {
+              "kind": "binding",
+              "ref": "ClusterRoleBinding/deployer-admin"
+            },
+            {
+              "kind": "role",
+              "ref": "ClusterRole/cluster-admin"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "subject": {
+        "kind": "User",
+        "name": "ops"
+      },
+      "path": [
+        {
+          "kind": "act-as",
+          "ref": "ServiceAccount/ci/deployer",
+          "technique": "create-workload",
+          "namespace": "ci",
+          "via": [
+            {
+              "kind": "binding",
+              "ref": "RoleBinding/ci/dev-deploys"
+            },
+            {
+              "kind": "role",
+              "ref": "Role/ci/deployer"
+            }
+          ]
+        },
+        {
+          "kind": "act-as",
+          "ref": "User/ops",
+          "technique": "impersonate",
+          "via": [
+            {
+              "kind": "binding",
+              "ref": "ClusterRoleBinding/deployer-admin"
+            },
+            {
+              "kind": "role",
+              "ref": "ClusterRole/cluster-admin"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "subject": {
+        "kind": "Group",
+        "name": "system:masters"
+      },
+      "path": [
+        {
+          "kind": "act-as",
+          "ref": "ServiceAccount/ci/deployer",
+          "technique": "create-workload",
+          "namespace": "ci",
+          "via": [
+            {
+              "kind": "binding",
+              "ref": "RoleBinding/ci/dev-deploys"
+            },
+            {
+              "kind": "role",
+              "ref": "Role/ci/deployer"
+            }
+          ]
+        },
+        {
+          "kind": "act-as",
+          "ref": "Group/system:masters",
+          "technique": "impersonate",
+          "via": [
+            {
+              "kind": "binding",
+              "ref": "ClusterRoleBinding/deployer-admin"
+            },
+            {
+              "kind": "role",
+              "ref": "ClusterRole/cluster-admin"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "subject": {
+        "kind": "ServiceAccount",
+        "name": "other",
+        "namespace": "ops"
+      },
+      "path": [
+        {
+          "kind": "act-as",
+          "ref": "ServiceAccount/ci/deployer",
+          "technique": "create-workload",
+          "namespace": "ci",
+          "via": [
+            {
+              "kind": "binding",
+              "ref": "RoleBinding/ci/dev-deploys"
+            },
+            {
+              "kind": "role",
+              "ref": "Role/ci/deployer"
+            }
+          ]
+        },
+        {
+          "kind": "act-as",
+          "ref": "ServiceAccount/ops/other",
+          "technique": "impersonate",
+          "namespace": "ops",
+          "via": [
+            {
+              "kind": "binding",
+              "ref": "ClusterRoleBinding/deployer-admin"
+            },
+            {
+              "kind": "role",
+              "ref": "ClusterRole/cluster-admin"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "subject": {
+        "kind": "ServiceAccount",
+        "name": "robot",
+        "namespace": "ops"
+      },
+      "path": [
+        {
+          "kind": "act-as",
+          "ref": "ServiceAccount/ci/deployer",
+          "technique": "create-workload",
+          "namespace": "ci",
+          "via": [
+            {
+              "kind": "binding",
+              "ref": "RoleBinding/ci/dev-deploys"
+            },
+            {
+              "kind": "role",
+              "ref": "Role/ci/deployer"
+            }
+          ]
+        },
+        {
+          "kind": "act-as",
+          "ref": "ServiceAccount/ops/robot",
+          "technique": "impersonate",
+          "namespace": "ops",
+          "via": [
+            {
+              "kind": "binding",
+              "ref": "ClusterRoleBinding/deployer-admin"
+            },
+            {
+              "kind": "role",
+              "ref": "ClusterRole/cluster-admin"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "subject": {
+        "kind": "ServiceAccount",
+        "name": "batch",
+        "namespace": "prod"
+      },
+      "path": [
+        {
+          "kind": "act-as",
+          "ref": "ServiceAccount/ci/deployer",
+          "technique": "create-workload",
+          "namespace": "ci",
+          "via": [
+            {
+              "kind": "binding",
+              "ref": "RoleBinding/ci/dev-deploys"
+            },
+            {
+              "kind": "role",
+              "ref": "Role/ci/deployer"
+            }
+          ]
+        },
+        {
+          "kind": "act-as",
+          "ref": "ServiceAccount/prod/batch",
+          "technique": "impersonate",
+          "namespace": "prod",
+          "via": [
+            {
+              "kind": "binding",
+              "ref": "ClusterRoleBinding/deployer-admin"
+            },
+            {
+              "kind": "role",
+              "ref": "ClusterRole/cluster-admin"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "subject": {
+        "kind": "ServiceAccount",
+        "name": "idle",
+        "namespace": "prod"
+      },
+      "path": [
+        {
+          "kind": "act-as",
+          "ref": "ServiceAccount/ci/deployer",
+          "technique": "create-workload",
+          "namespace": "ci",
+          "via": [
+            {
+              "kind": "binding",
+              "ref": "RoleBinding/ci/dev-deploys"
+            },
+            {
+              "kind": "role",
+              "ref": "Role/ci/deployer"
+            }
+          ]
+        },
+        {
+          "kind": "act-as",
+          "ref": "ServiceAccount/prod/idle",
+          "technique": "impersonate",
+          "namespace": "prod",
+          "via": [
+            {
+              "kind": "binding",
+              "ref": "ClusterRoleBinding/deployer-admin"
+            },
+            {
+              "kind": "role",
+              "ref": "ClusterRole/cluster-admin"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "subject": {
+        "kind": "ServiceAccount",
+        "name": "web",
+        "namespace": "prod"
+      },
+      "path": [
+        {
+          "kind": "act-as",
+          "ref": "ServiceAccount/ci/deployer",
+          "technique": "create-workload",
+          "namespace": "ci",
+          "via": [
+            {
+              "kind": "binding",
+              "ref": "RoleBinding/ci/dev-deploys"
+            },
+            {
+              "kind": "role",
+              "ref": "Role/ci/deployer"
+            }
+          ]
+        },
+        {
+          "kind": "act-as",
+          "ref": "ServiceAccount/prod/web",
+          "technique": "impersonate",
+          "namespace": "prod",
+          "via": [
+            {
+              "kind": "binding",
+              "ref": "ClusterRoleBinding/deployer-admin"
+            },
+            {
+              "kind": "role",
+              "ref": "ClusterRole/cluster-admin"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,30 @@
+# top aggregates mid, mid aggregates leaf: top must get leaf's rules.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: top}
+aggregationRule:
+  clusterRoleSelectors: [{matchLabels: {agg: top}}]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: mid, labels: {agg: top}}
+aggregationRule:
+  clusterRoleSelectors: [{matchLabels: {agg: mid}}]
+rules:
+- apiGroups: ["apps"]
+  resources: ["deployments"]
+  verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: leaf, labels: {agg: mid}}
+rules:
+- apiGroups: [""]
+  resources: ["configmaps"]
+  verbs: ["delete"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: top}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: top}
+subjects: [{kind: Group, name: platform}]
