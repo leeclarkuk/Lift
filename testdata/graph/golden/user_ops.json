@@ -1,0 +1,102 @@
+{
+  "subject": {
+    "kind": "User",
+    "name": "ops"
+  },
+  "grants": [
+    {
+      "rule": {
+        "apiGroups": [
+          ""
+        ],
+        "resources": [
+          "pods/exec"
+        ],
+        "verbs": [
+          "create"
+        ]
+      },
+      "namespace": "prod",
+      "path": [
+        {
+          "kind": "binding",
+          "ref": "RoleBinding/prod/ops-exec"
+        },
+        {
+          "kind": "role",
+          "ref": "Role/prod/exec"
+        }
+      ]
+    },
+    {
+      "rule": {
+        "apiGroups": [
+          ""
+        ],
+        "resources": [
+          "secrets"
+        ],
+        "resourceNames": [
+          "tls-cert"
+        ],
+        "verbs": [
+          "get"
+        ]
+      },
+      "namespace": "prod",
+      "path": [
+        {
+          "kind": "act-as",
+          "ref": "ServiceAccount/prod/web",
+          "technique": "exec-into-pod",
+          "namespace": "prod",
+          "via": [
+            {
+              "kind": "binding",
+              "ref": "RoleBinding/prod/ops-exec"
+            },
+            {
+              "kind": "role",
+              "ref": "Role/prod/exec"
+            }
+          ]
+        },
+        {
+          "kind": "binding",
+          "ref": "RoleBinding/prod/web-secrets"
+        },
+        {
+          "kind": "role",
+          "ref": "Role/prod/secret-get"
+        }
+      ]
+    }
+  ],
+  "reaches": [
+    {
+      "subject": {
+        "kind": "ServiceAccount",
+        "name": "web",
+        "namespace": "prod"
+      },
+      "path": [
+        {
+          "kind": "act-as",
+          "ref": "ServiceAccount/prod/web",
+          "technique": "exec-into-pod",
+          "namespace": "prod",
+          "via": [
+            {
+              "kind": "binding",
+              "ref": "RoleBinding/prod/ops-exec"
+            },
+            {
+              "kind": "role",
+              "ref": "Role/prod/exec"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

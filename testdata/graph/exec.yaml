@@ -1,0 +1,49 @@
+# ops can exec in prod. Only SAs with a running, token-mounting workload are
+# reachable: web (mounted) yes, batch (automount off on SA) no, idle (no pods) no.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: exec, namespace: prod}
+rules:
+- apiGroups: [""]
+  resources: ["pods/exec"]
+  verbs: ["create"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: ops-exec, namespace: prod}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: exec}
+subjects: [{kind: User, name: ops}]
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: idle, namespace: prod}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: batch, namespace: prod}
+automountServiceAccountToken: false
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: web, namespace: prod}
+spec: {template: {spec: {serviceAccountName: web, containers: [{name: c, image: x}]}}}
+---
+apiVersion: batch/v1
+kind: Job
+metadata: {name: nightly, namespace: prod}
+spec: {template: {spec: {serviceAccountName: batch, containers: [{name: c, image: x}]}}}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: web-secrets, namespace: prod}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: secret-get}
+subjects: [{kind: ServiceAccount, name: web, namespace: prod}]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: secret-get, namespace: prod}
+rules:
+- apiGroups: [""]
+  resources: ["secrets"]
+  resourceNames: ["tls-cert"]
+  verbs: ["get"]
