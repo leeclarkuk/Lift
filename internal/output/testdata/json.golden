@@ -1,0 +1,98 @@
+{
+  "cluster": "manifests",
+  "summary": {
+    "total": 3,
+    "bySeverity": {
+      "critical": 1,
+      "info": 1,
+      "medium": 1
+    },
+    "suppressed": 1,
+    "new": 2,
+    "resolved": 2
+  },
+  "findings": [
+    {
+      "ruleID": "LIFT-001",
+      "title": "Subject is effectively a cluster admin",
+      "severity": "critical",
+      "category": "privilege",
+      "description": "Full control.",
+      "remediation": "Remove the binding.",
+      "target": "User/dev-user",
+      "escalated": true,
+      "paths": [
+        "⇒[create-workload in ci] ServiceAccount/ci/deployer → ClusterRoleBinding/deployer-admin → ClusterRole/cluster-admin"
+      ],
+      "locations": [
+        {
+          "object": "RoleBinding/ci/dev-deploys",
+          "file": "manifests/rbac.yaml",
+          "line": 10
+        },
+        {
+          "object": "ClusterRoleBinding/deployer-admin",
+          "file": "manifests/admin.yaml",
+          "line": 3
+        }
+      ],
+      "fingerprint": "40843424ab68ed80",
+      "new": true
+    },
+    {
+      "ruleID": "LIFT-003",
+      "title": "Subject can read secrets in a namespace",
+      "severity": "medium",
+      "category": "secrets",
+      "target": "User/a|b",
+      "namespace": "dev",
+      "paths": [
+        "RoleBinding/dev/x → Role/dev/<reader>"
+      ],
+      "locations": [
+        {
+          "object": "RoleBinding/dev/x",
+          "file": "./manifests/dev.yaml",
+          "line": 1
+        }
+      ],
+      "fingerprint": "67f6bb0e28d8e881",
+      "new": false
+    },
+    {
+      "ruleID": "LIFT-003",
+      "title": "Subject can read secrets in a namespace",
+      "severity": "medium",
+      "category": "secrets",
+      "target": "ServiceAccount/ci/builder",
+      "namespace": "ci",
+      "workloads": [
+        "Deployment/ci/build"
+      ],
+      "locations": [
+        {
+          "object": "RoleBinding/ci/b",
+          "file": "manifests/ci.yaml",
+          "line": 4
+        }
+      ],
+      "fingerprint": "0bdf785464a07bb3",
+      "suppressed": {
+        "rule": "LIFT-003",
+        "reason": "build needs it"
+      },
+      "new": true
+    },
+    {
+      "ruleID": "LIFT-035",
+      "title": "Role is not used",
+      "severity": "info",
+      "target": "ClusterRole/old",
+      "fingerprint": "bdb9cc9282488f38",
+      "new": true
+    }
+  ],
+  "warnings": [
+    "x defined more than once"
+  ]
+}

@@ -16,6 +16,24 @@ jobs:
       - run: go vet ./...
       - run: make test
       - run: make build
+  action:
+    # Runs the repository's own GitHub Action against the test fixtures.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - id: lift
+        uses: ./
+        with:
+          path: testdata/graph
+          fail-on: ""
+      - name: Check outputs
+        env:
+          CODE: ${{ steps.lift.outputs.exit-code }}
+        run: |
+          test "$CODE" = 0
+          test -s lift.sarif
+          grep -q '"ruleId": "LIFT-001"' lift.sarif
+          grep -q 'testdata/graph/' lift.sarif
   lint:
     runs-on: ubuntu-latest
     steps:

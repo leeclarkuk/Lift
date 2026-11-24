@@ -1,0 +1,8 @@
+SEVERITY  RULE      TARGET           SCOPE    FINDING
+CRITICAL  LIFT-001  User/dev-user    cluster  Subject is effectively a cluster admin [escalation] [new]
+                                                ⇒[create-workload in ci] ServiceAccount/ci/deployer → ClusterRoleBinding/deployer-admin → ClusterRole/cluster-admin
+MEDIUM    LIFT-003  User/a|b         dev      Subject can read secrets in a namespace
+                                                RoleBinding/dev/x → Role/dev/<reader>
+INFO      LIFT-035  ClusterRole/old  cluster  Role is not used [new]
+
+3 findings (1 critical, 1 medium, 1 info), 1 suppressed, 2 new since baseline, 2 resolved.

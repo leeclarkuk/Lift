@@ -44,6 +44,7 @@ type Graph struct {
 	roles      map[string]*model.Role
 	rules      map[string][]sourcedRule // role key → effective rules
 	bySubject  map[string][]*model.Binding
+	bindings   map[string]*model.Binding   // binding key → binding
 	workloads  map[string][]model.Workload // SA key → workloads
 	sas        map[string]*model.ServiceAccount
 	users      []model.SubjectRef
@@ -68,6 +69,7 @@ func Build(snap *model.Snapshot) *Graph {
 		roles:      map[string]*model.Role{},
 		rules:      map[string][]sourcedRule{},
 		bySubject:  map[string][]*model.Binding{},
+		bindings:   map[string]*model.Binding{},
 		workloads:  map[string][]model.Workload{},
 		sas:        map[string]*model.ServiceAccount{},
 		saByNS:     map[string][]model.SubjectRef{},
@@ -113,6 +115,7 @@ func Build(snap *model.Snapshot) *Graph {
 	}
 	for i := range snap.Bindings {
 		b := &snap.Bindings[i]
+		g.bindings[b.Key()] = b
 		if b.Namespace != "" {
 			nsSet[b.Namespace] = true
 		}
@@ -237,6 +240,9 @@ func (g *Graph) resolveRules(key string, visiting map[string]bool) []sourcedRule
 
 // Role returns the role with the given key, or nil.
 func (g *Graph) Role(key string) *model.Role { return g.roles[key] }
+
+// Binding returns the binding with the given key, or nil.
+func (g *Graph) Binding(key string) *model.Binding { return g.bindings[key] }
 
 // RoleRules returns a role's effective rules, including aggregated ones.
 func (g *Graph) RoleRules(key string) []model.PolicyRule {

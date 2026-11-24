@@ -1,0 +1,17 @@
+## Lift RBAC scan
+
+Source: `manifests`
+
+**Failed:** 1 at or above high. 3 findings (1 critical, 1 medium, 1 info), 1 suppressed, 2 new since baseline, 2 resolved.
+
+| Severity | Rule | Target | Scope | Finding |
+|---|---|---|---|---|
+| CRITICAL | LIFT-001 | User/dev-user | cluster | Subject is effectively a cluster admin _(escalation, new)_<br>⇒[create-workload in ci] ServiceAccount/ci/deployer → ClusterRoleBinding/deployer-admin → ClusterRole/cluster-admin |
+| MEDIUM | LIFT-003 | User/a\|b | dev | Subject can read secrets in a namespace<br>RoleBinding/dev/x → Role/dev/&lt;reader&gt; |
+| INFO | LIFT-035 | ClusterRole/old | cluster | Role is not used _(new)_ |
+
+<details><summary>1 warning</summary>
+
+- x defined more than once
+
+</details>

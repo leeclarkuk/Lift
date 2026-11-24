@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"strings"
 
+	yamlv3 "go.yaml.in/yaml/v3"
+
 	rbacv1 "k8s.io/api/rbac/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
@@ -63,6 +65,72 @@ type Builder struct {
 	origins   map[string]string
 	warnings  []string
 	unnamed   int
+	pos       position
+}
+
+// position tracks where in a file the document being added is, so roles
+// and bindings can record their source line.
+type position struct {
+	file  string // set only while reading a named file
+	start int    // line number of the document's first line
+	first int    // first content line of the document (not blank or a comment)
+	raw   []byte // the current document
+	items []int  // in a List: each item's line, computed on first use
+	item  int    // index of the List item being added; -1 outside a List
+}
+
+// source returns where the object being added was defined: a single
+// object at its document's first line, an item of a List at its
+// metadata.name line (or its own first line).
+func (b *Builder) source() *model.Source {
+	p := &b.pos
+	if p.file == "" {
+		return nil
+	}
+	if p.item >= 0 {
+		if p.items == nil {
+			p.items = listItemLines(p.raw)
+		}
+		if p.item < len(p.items) {
+			return &model.Source{File: p.file, Line: p.start + p.items[p.item] - 1}
+		}
+	}
+	return &model.Source{File: p.file, Line: p.first}
+}
+
+// listItemLines parses a List document for positions and returns, for each
+// entry of its items, the 1-based line of metadata.name within the
+// document, or of the entry itself. JSON parses as YAML here too.
+func listItemLines(raw []byte) []int {
+	var doc yamlv3.Node
+	if err := yamlv3.Unmarshal(raw, &doc); err != nil || len(doc.Content) == 0 {
+		return []int{}
+	}
+	items := mappingValue(doc.Content[0], "items")
+	if items == nil || items.Kind != yamlv3.SequenceNode {
+		return []int{}
+	}
+	out := make([]int, len(items.Content))
+	for i, it := range items.Content {
+		out[i] = it.Line
+		if name := mappingValue(mappingValue(it, "metadata"), "name"); name != nil {
+			out[i] = name.Line
+		}
+	}
+	return out
+}
+
+// mappingValue returns the value of key in a YAML mapping node, or nil.
+func mappingValue(n *yamlv3.Node, key string) *yamlv3.Node {
+	if n == nil || n.Kind != yamlv3.MappingNode {
+		return nil
+	}
+	for i := 0; i+1 < len(n.Content); i += 2 {
+		if n.Content[i].Value == key {
+			return n.Content[i+1]
+		}
+	}
+	return nil
 }
 
 // NewBuilder returns an empty Builder.
@@ -75,6 +143,7 @@ func NewBuilder(opts Options) *Builder {
 		workloads: map[string]workloadEntry{},
 		nss:       map[string]model.Namespace{},
 		origins:   map[string]string{},
+		pos:       position{item: -1},
 	}
 }
 
@@ -99,10 +168,21 @@ func (b *Builder) AddObject(obj map[string]any, origin string) error {
 	}
 	kind, _ := obj["kind"].(string)
 	if items, ok := obj["items"].([]any); ok && (strings.HasSuffix(kind, "List") || (kind == "" && allObjects(items))) {
+		// Items of the document's top-level List are located by index; a
+		// List nested in an item keeps that item's position.
+		outer := b.pos.item < 0
+		defer func() {
+			if outer {
+				b.pos.item = -1
+			}
+		}()
 		for i, it := range items {
 			m, ok := it.(map[string]any)
 			if !ok {
 				return fmt.Errorf("%s: %s items[%d] is not an object", origin, kind, i)
+			}
+			if outer {
+				b.pos.item = i
 			}
 			if err := b.AddObject(m, origin); err != nil {
 				return err
@@ -288,6 +368,7 @@ func (b *Builder) addRole(u *unstructured.Unstructured, origin string) error {
 	if r.Kind == model.KindClusterRole && cr.AggregationRule != nil {
 		r.AggregationSelectors = cr.AggregationRule.ClusterRoleSelectors
 	}
+	r.Source = b.source()
 	b.seen(r.Key(), origin)
 	b.roles[r.Key()] = r
 	return nil
@@ -328,6 +409,7 @@ func (b *Builder) addBinding(u *unstructured.Unstructured, origin string) error 
 		}
 		bd.Subjects = append(bd.Subjects, ref)
 	}
+	bd.Source = b.source()
 	b.seen(bd.Key(), origin)
 	b.bindings[bd.Key()] = bd
 	return nil

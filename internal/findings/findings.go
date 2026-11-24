@@ -81,8 +81,12 @@ type Finding struct {
 	// Paths explain the finding (shortest first, a few at most).
 	Paths []string `json:"paths,omitempty"`
 	// Workloads running as the target service account, if any.
-	Workloads   []string `json:"workloads,omitempty"`
-	Fingerprint string   `json:"fingerprint"`
+	Workloads []string `json:"workloads,omitempty"`
+	// Locations are the manifests behind the finding: the role or binding
+	// itself, or for a subject the bindings on its paths. Only objects
+	// read from files have one.
+	Locations   []Location `json:"locations,omitempty"`
+	Fingerprint string     `json:"fingerprint"`
 
 	// Set by Apply: why the finding does not count.
 	Suppressed *Suppression `json:"suppressed,omitempty"`
@@ -119,6 +123,13 @@ func Sort(fs []Finding) {
 // suppressed and, when a baseline was applied, it is new.
 func (f Finding) Counts() bool {
 	return f.Suppressed == nil && (f.New == nil || *f.New)
+}
+
+// Location is a manifest object behind a finding.
+type Location struct {
+	Object string `json:"object"` // e.g. ClusterRoleBinding/admins
+	File   string `json:"file"`
+	Line   int    `json:"line,omitempty"`
 }
 
 // Suppression silences matching findings. Rule, Target and Namespace are

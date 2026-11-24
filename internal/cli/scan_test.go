@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/leeclarkuk/Lift/internal/output"
 )
 
 const scanFixture = "../../testdata/graph"
@@ -48,10 +50,10 @@ func TestScanFailOn(t *testing.T) {
 	}
 }
 
-func scanJSON(t *testing.T, args ...string) (scanReport, error) {
+func scanJSON(t *testing.T, args ...string) (output.Report, error) {
 	t.Helper()
 	out, _, err := run(t, append([]string{"scan", "-o", "json", "-f", scanFixture}, args...)...)
-	var r scanReport
+	var r output.Report
 	if jerr := json.Unmarshal([]byte(out), &r); jerr != nil {
 		t.Fatalf("bad json (%v): %s", jerr, out)
 	}
@@ -284,5 +286,85 @@ func TestRulesCommands(t *testing.T) {
 	out, _, err = run(t, "scan", "-f", scanFixture, "--rules", good, "-o", "json")
 	if err != nil || !strings.Contains(out, `"ruleID": "ORG-001"`) {
 		t.Errorf("custom rule not in scan: %v", err)
+	}
+}
+
+func TestScanReports(t *testing.T) {
+	dir := t.TempDir()
+	sarif, junit, md := filepath.Join(dir, "lift.sarif"), filepath.Join(dir, "lift.xml"), filepath.Join(dir, "summary.md")
+	// From the repository root, as in CI, so SARIF URIs are relative.
+	t.Chdir("../..")
+	out, _, err := run(t, "scan", "-f", "testdata/graph", "--fail-on", "critical",
+		"--report", "sarif="+sarif, "--report", "junit="+junit, "--report", "md="+md)
+	// Reports are written even when the scan fails.
+	if exitCode(err) != ExitFindings || !strings.Contains(out, "SEVERITY") {
+		t.Fatalf("err = %v\n%s", err, out)
+	}
+	raw, err := os.ReadFile(sarif)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var log struct {
+		Runs []struct {
+			Results []struct {
+				RuleID    string `json:"ruleId"`
+				Locations []struct {
+					PhysicalLocation struct {
+						ArtifactLocation struct {
+							URI string `json:"uri"`
+						} `json:"artifactLocation"`
+					} `json:"physicalLocation"`
+				} `json:"locations"`
+			} `json:"results"`
+		} `json:"runs"`
+	}
+	if err := json.Unmarshal(raw, &log); err != nil {
+		t.Fatal(err)
+	}
+	results := log.Runs[0].Results
+	if len(results) == 0 {
+		t.Fatal("no SARIF results")
+	}
+	for _, r := range results {
+		if len(r.Locations) == 0 || !strings.HasPrefix(r.Locations[0].PhysicalLocation.ArtifactLocation.URI, "testdata/graph/") {
+			t.Errorf("%s has no manifest location: %+v", r.RuleID, r.Locations)
+		}
+	}
+	for _, f := range []string{junit, md} {
+		if info, err := os.Stat(f); err != nil || info.Size() == 0 {
+			t.Errorf("%s not written: %v", f, err)
+		}
+	}
+
+	out, _, err = run(t, "scan", "-f", "testdata/graph", "-o", "junit")
+	if err != nil || !strings.HasPrefix(out, "<?xml") {
+		t.Errorf("-o junit: %v", err)
+	}
+	for _, bad := range [][]string{
+		{"--report", "sarif"}, {"--report", "xml=x"}, {"-o", "yaml"},
+		{"--report", "sarif=" + sarif, "--report", "junit=" + sarif},
+		{"--write-baseline", sarif, "--report", "sarif=" + sarif},
+	} {
+		if _, _, err := run(t, append([]string{"scan", "-f", "testdata/graph"}, bad...)...); exitCode(err) != ExitError {
+			t.Errorf("%v should be a usage error: %v", bad, err)
+		}
+	}
+}
+
+func TestSARIFFromStdinWarns(t *testing.T) {
+	f, err := os.Open(filepath.Join(scanFixture, "direct.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	stdin := os.Stdin
+	os.Stdin = f
+	defer func() { os.Stdin = stdin }()
+	out, errOut, err := run(t, "scan", "-f", "-", "-o", "sarif")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(errOut, "left out of SARIF") || !strings.Contains(out, `"results": []`) {
+		t.Errorf("stderr = %s\nstdout = %s", errOut, out)
 	}
 }

@@ -2,9 +2,10 @@ package cli
 
 import (
 	"fmt"
-	"io"
+	"os"
+	"path/filepath"
+	"sort"
 	"strings"
-	"text/tabwriter"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -12,7 +13,9 @@ import (
 	"github.com/leeclarkuk/Lift/internal/config"
 	"github.com/leeclarkuk/Lift/internal/findings"
 	"github.com/leeclarkuk/Lift/internal/graph"
+	"github.com/leeclarkuk/Lift/internal/output"
 	"github.com/leeclarkuk/Lift/internal/rules"
+	"github.com/leeclarkuk/Lift/internal/version"
 )
 
 // ExitCodeError carries a specific process exit code.
@@ -82,35 +85,71 @@ func (f *ruleFlags) load() (*config.Config, *rules.Engine, error) {
 	return cfg, e, err
 }
 
-type scanSummary struct {
-	Total      int            `json:"total"`
-	BySeverity map[string]int `json:"bySeverity"`
-	Suppressed int            `json:"suppressed"`
-	// New and Resolved are set when a baseline was used.
-	New      *int `json:"new,omitempty"`
-	Resolved *int `json:"resolved,omitempty"`
+// reportFile is one --report FORMAT=PATH.
+type reportFile struct {
+	format, path string
 }
 
-type scanReport struct {
-	Cluster  string             `json:"cluster,omitempty"`
-	Summary  scanSummary        `json:"summary"`
-	Findings []findings.Finding `json:"findings"`
-	Warnings []string           `json:"warnings,omitempty"`
+// parseReports reads --report values. A path may be used once, and not
+// for a baseline file, so no output silently replaces another.
+func parseReports(specs []string, baselines ...string) ([]reportFile, error) {
+	var out []reportFile
+	used := map[string]string{}
+	for _, b := range baselines {
+		if b != "" {
+			used[filepath.Clean(b)] = "the baseline"
+		}
+	}
+	for _, s := range specs {
+		f, p, ok := strings.Cut(s, "=")
+		if !ok || p == "" {
+			return nil, fmt.Errorf("--report %q: want FORMAT=PATH, e.g. sarif=lift.sarif", s)
+		}
+		format, err := output.ParseFormat(f)
+		if err != nil {
+			return nil, fmt.Errorf("--report: %w", err)
+		}
+		if prev, ok := used[filepath.Clean(p)]; ok {
+			return nil, fmt.Errorf("--report %s: %s is already used for %s", s, p, prev)
+		}
+		used[filepath.Clean(p)] = "the " + format + " report"
+		out = append(out, reportFile{format, p})
+	}
+	return out, nil
+}
+
+func writeReportFile(rf reportFile, r *output.Report, opts output.Options) (err error) {
+	fh, err := os.Create(rf.path)
+	if err != nil {
+		return fmt.Errorf("--report: %w", err)
+	}
+	defer func() {
+		if cerr := fh.Close(); err == nil {
+			err = cerr
+		}
+	}()
+	return output.Write(fh, rf.format, r, opts)
 }
 
 func newScanCommand() *cobra.Command {
 	var src sourceFlags
 	var rf ruleFlags
-	var output, failOn, baseline, writeBaseline string
+	var format, failOn, baseline, writeBaseline string
+	var reports []string
 	var showSuppressed bool
 	cmd := &cobra.Command{
 		Use:   "scan",
 		Short: "Check RBAC against Lift's risk rules",
 		Long: "Evaluates every rule against the input and reports findings, worst first.\n\n" +
+			"Formats: " + strings.Join(output.Formats, ", ") + ". --output picks the one printed;\n" +
+			"--report FORMAT=PATH also writes others to files, so CI can print a table and\n" +
+			"save SARIF in one run.\n\n" +
 			"Exit codes: 0 no failing findings, 1 error, 2 findings at or above --fail-on\n" +
 			"(only findings that are not suppressed, and new since --baseline when given).",
 		Example: `  lift scan -f ./manifests
   lift scan -f ./manifests --fail-on high
+  lift scan -f ./manifests --fail-on high --report sarif=lift.sarif --report junit=lift.xml
+  lift scan -f ./manifests -o markdown >> "$GITHUB_STEP_SUMMARY"
   lift scan -f ./manifests --write-baseline lift-baseline.json
   lift scan -f ./manifests --baseline lift-baseline.json --fail-on medium`,
 		Args: cobra.NoArgs,
@@ -125,8 +164,13 @@ func newScanCommand() *cobra.Command {
 			if baseline != "" && writeBaseline != "" {
 				return fmt.Errorf("use either --baseline or --write-baseline, not both")
 			}
-			if output != "table" && output != "json" {
-				return fmt.Errorf("unknown --output %q (want table or json)", output)
+			stdoutFormat, err := output.ParseFormat(format)
+			if err != nil {
+				return fmt.Errorf("--output: %w", err)
+			}
+			files, err := parseReports(reports, baseline, writeBaseline)
+			if err != nil {
+				return err
 			}
 			cfg, engine, err := rf.load()
 			if err != nil {
@@ -143,7 +187,13 @@ func newScanCommand() *cobra.Command {
 			if fs == nil {
 				fs = []findings.Finding{} // "findings": [] in JSON, not null
 			}
-			report := scanReport{Cluster: snap.Cluster, Findings: fs, Warnings: snap.Warnings}
+			report := &output.Report{Cluster: snap.Cluster, Findings: fs, Warnings: snap.Warnings,
+				FailOn: threshold, Version: version.Version}
+			for _, r := range engine.Rules() {
+				report.Rules = append(report.Rules, output.Rule{ID: r.ID, Title: r.Title, Severity: r.Severity,
+					Category: r.Category, Description: r.Description, Remediation: r.Remediation})
+			}
+			sort.Slice(report.Rules, func(i, j int) bool { return report.Rules[i].ID < report.Rules[j].ID })
 			report.Warnings = append(report.Warnings, findings.Apply(fs, cfg.Suppressions, time.Now())...)
 
 			if writeBaseline != "" {
@@ -153,137 +203,64 @@ func newScanCommand() *cobra.Command {
 				}
 				fmt.Fprintf(cmd.ErrOrStderr(), "wrote %d findings to baseline %s\n", len(b.Findings), writeBaseline)
 			}
+			var resolved *int
 			if baseline != "" {
 				b, err := findings.LoadBaseline(baseline)
 				if err != nil {
 					return err
 				}
-				resolved := b.Mark(fs)
-				report.Summary.Resolved = &resolved
-				n := 0
-				for _, f := range fs {
-					if f.Suppressed == nil && f.New != nil && *f.New {
-						n++
-					}
-				}
-				report.Summary.New = &n
+				n := b.Mark(fs)
+				resolved = &n
 			}
-			report.Summary.BySeverity = map[string]int{}
-			for _, f := range fs {
-				if f.Suppressed != nil {
-					report.Summary.Suppressed++
-					continue
-				}
-				report.Summary.Total++
-				report.Summary.BySeverity[f.Severity.String()]++
-			}
+			report.Summarize(resolved)
 
-			out := cmd.OutOrStdout()
-			if output == "json" {
-				if err := writeJSON(out, report); err != nil {
+			opts := output.Options{ShowSuppressed: showSuppressed}
+			sarif := stdoutFormat == output.SARIF
+			for _, f := range files {
+				sarif = sarif || f.format == output.SARIF
+			}
+			if n := report.Unlocated(); sarif && n > 0 {
+				report.Warnings = append(report.Warnings, fmt.Sprintf(
+					"%d findings have no manifest location (input not read from files) and are left out of SARIF", n))
+			}
+			for _, f := range files {
+				if err := writeReportFile(f, report, opts); err != nil {
 					return err
 				}
-			} else if err := writeScanTable(out, report, showSuppressed); err != nil {
+			}
+			if err := output.Write(cmd.OutOrStdout(), stdoutFormat, report, opts); err != nil {
 				return err
 			}
 			for _, w := range report.Warnings {
 				fmt.Fprintf(cmd.ErrOrStderr(), "warning: %s\n", w)
 			}
 
-			if threshold != 0 {
-				failing := 0
-				for _, f := range fs {
-					if f.Counts() && f.Severity >= threshold {
-						failing++
-					}
+			failing := 0
+			for _, f := range fs {
+				if report.Failing(f) {
+					failing++
 				}
-				if failing > 0 {
-					what := "finding"
-					if baseline != "" {
-						what = "new finding"
-					}
-					if failing != 1 {
-						what += "s"
-					}
-					return &ExitCodeError{Code: ExitFindings, Msg: fmt.Sprintf("%d %s at or above %s", failing, what, threshold)}
+			}
+			if failing > 0 {
+				what := "finding"
+				if baseline != "" {
+					what = "new finding"
 				}
+				if failing != 1 {
+					what += "s"
+				}
+				return &ExitCodeError{Code: ExitFindings, Msg: fmt.Sprintf("%d %s at or above %s", failing, what, threshold)}
 			}
 			return nil
 		},
 	}
 	src.register(cmd)
 	rf.register(cmd)
-	cmd.Flags().StringVarP(&output, "output", "o", "table", "output format: table, json")
+	cmd.Flags().StringVarP(&format, "output", "o", output.Table, "output format: "+strings.Join(output.Formats, ", "))
+	cmd.Flags().StringArrayVar(&reports, "report", nil, "also write a report to a file, as FORMAT=PATH (repeatable)")
 	cmd.Flags().StringVar(&failOn, "fail-on", "", "exit 2 if a finding has at least this severity (critical, high, medium, low, info)")
 	cmd.Flags().StringVar(&baseline, "baseline", "", "baseline file: only findings not in it are new and can fail the scan")
 	cmd.Flags().StringVar(&writeBaseline, "write-baseline", "", "record the current findings as a baseline file")
-	cmd.Flags().BoolVar(&showSuppressed, "show-suppressed", false, "also list suppressed findings")
+	cmd.Flags().BoolVar(&showSuppressed, "show-suppressed", false, "also list suppressed findings (table and markdown)")
 	return cmd
-}
-
-func writeScanTable(out io.Writer, r scanReport, showSuppressed bool) error {
-	shown := 0
-	tw := tabwriter.NewWriter(out, 0, 4, 2, ' ', 0)
-	for _, f := range r.Findings {
-		if f.Suppressed != nil && !showSuppressed {
-			continue
-		}
-		if shown == 0 {
-			fmt.Fprintln(tw, "SEVERITY\tRULE\tTARGET\tSCOPE\tFINDING")
-		}
-		shown++
-		scope := f.Namespace
-		if scope == "" {
-			scope = "cluster"
-		}
-		var tags []string
-		if f.Escalated {
-			tags = append(tags, "escalation")
-		}
-		if f.New != nil && *f.New && f.Suppressed == nil {
-			tags = append(tags, "new")
-		}
-		if f.Suppressed != nil {
-			tags = append(tags, "suppressed: "+f.Suppressed.Reason)
-		}
-		title := f.Title
-		if len(tags) > 0 {
-			title += " [" + strings.Join(tags, "] [") + "]"
-		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", strings.ToUpper(f.Severity.String()), f.RuleID, f.Target, scope, title)
-		for _, p := range f.Paths {
-			fmt.Fprintf(tw, "\t\t\t\t  %s\n", p)
-		}
-		if len(f.Workloads) > 0 {
-			fmt.Fprintf(tw, "\t\t\t\t  used by %s\n", strings.Join(f.Workloads, ", "))
-		}
-	}
-	if err := tw.Flush(); err != nil {
-		return err
-	}
-	if shown > 0 {
-		fmt.Fprintln(out)
-	}
-	s := r.Summary
-	var parts []string
-	for _, sev := range []findings.Severity{findings.Critical, findings.High, findings.Medium, findings.Low, findings.Info} {
-		if n := s.BySeverity[sev.String()]; n > 0 {
-			parts = append(parts, fmt.Sprintf("%d %s", n, sev))
-		}
-	}
-	line := fmt.Sprintf("%d findings", s.Total)
-	if s.Total == 1 {
-		line = "1 finding"
-	}
-	if len(parts) > 0 {
-		line += " (" + strings.Join(parts, ", ") + ")"
-	}
-	if s.Suppressed > 0 {
-		line += fmt.Sprintf(", %d suppressed", s.Suppressed)
-	}
-	if s.New != nil {
-		line += fmt.Sprintf(", %d new since baseline, %d resolved", *s.New, *s.Resolved)
-	}
-	_, err := fmt.Fprintln(out, line+".")
-	return err
 }

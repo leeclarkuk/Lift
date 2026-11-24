@@ -265,8 +265,44 @@ func grantValues(gs []graph.Grant) []any {
 	return out
 }
 
+// maxLocations caps the manifests listed per finding.
+const maxLocations = 5
+
+// sourceLocation converts an object's source, if it has one.
+func sourceLocation(object string, s *model.Source) []findings.Location {
+	if s == nil {
+		return nil
+	}
+	return []findings.Location{{Object: object, File: s.File, Line: s.Line}}
+}
+
+// bindingLocations lists the bindings on the paths, including the paths
+// of permissions that enabled an escalation, nearest first.
+func bindingLocations(g *graph.Graph, paths []graph.Path) []findings.Location {
+	var out []findings.Location
+	seen := map[string]bool{}
+	var walk func(p graph.Path)
+	walk = func(p graph.Path) {
+		for _, s := range p {
+			walk(s.Via)
+			if s.Kind != graph.StepBinding || seen[s.Ref] || len(out) >= maxLocations {
+				continue
+			}
+			seen[s.Ref] = true
+			if b := g.Binding(s.Ref); b != nil {
+				out = append(out, sourceLocation(s.Ref, b.Source)...)
+			}
+		}
+	}
+	for _, p := range paths {
+		walk(p)
+	}
+	return out
+}
+
 // explain orders grants direct-first, shortest-first, and renders a few.
-func explain(gs []graph.Grant) (paths []string, escalated bool) {
+// shown are the paths rendered.
+func explain(gs []graph.Grant) (paths []string, shown []graph.Path, escalated bool) {
 	sorted := append([]graph.Grant(nil), gs...)
 	sort.SliceStable(sorted, func(i, j int) bool {
 		ei, ej := sorted[i].Path.Escalated(), sorted[j].Path.Escalated()
@@ -285,9 +321,10 @@ func explain(gs []graph.Grant) (paths []string, escalated bool) {
 		if len(paths) < maxPaths && !seen[s] {
 			seen[s] = true
 			paths = append(paths, s)
+			shown = append(shown, gr.Path)
 		}
 	}
-	return paths, escalated
+	return paths, shown, escalated
 }
 
 func evalSubjects(r *compiled, g *graph.Graph) ([]findings.Finding, error) {
@@ -368,7 +405,7 @@ func evalSubjects(r *compiled, g *graph.Graph) ([]findings.Finding, error) {
 		}
 		ctx := &evalCtx{eff: eff}
 		for _, c := range cands {
-			paths, escalated := explain(c.grants)
+			paths, shown, escalated := explain(c.grants)
 			ok, err := r.when(map[string]any{
 				"subject": subject, "scope": c.ns, "grants": grantValues(c.grants), "escalated": escalated,
 				"reaches": nonNil(reaches), "workloads": nonNil(workloads),
@@ -381,6 +418,7 @@ func evalSubjects(r *compiled, g *graph.Graph) ([]findings.Finding, error) {
 			}
 			f := r.finding(id.String(), c.ns)
 			f.Paths, f.Escalated = paths, escalated
+			f.Locations = bindingLocations(g, shown)
 			for _, w := range workloads {
 				f.Workloads = append(f.Workloads, w.(string))
 			}
@@ -512,6 +550,7 @@ func evalRoles(r *compiled, g *graph.Graph) ([]findings.Finding, error) {
 		}
 		f := r.finding(key, role.Namespace)
 		f.Paths = paths
+		f.Locations = sourceLocation(key, role.Source)
 		out = append(out, f)
 	}
 	return out, nil
@@ -552,6 +591,7 @@ func evalBindings(r *compiled, g *graph.Graph) ([]findings.Finding, error) {
 		}
 		f := r.finding(b.Key(), b.Namespace)
 		f.Paths = []string{b.Key() + " → " + roleKey}
+		f.Locations = sourceLocation(b.Key(), b.Source)
 		out = append(out, f)
 	}
 	return out, nil

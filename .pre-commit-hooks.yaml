@@ -1,0 +1,19 @@
+# pre-commit hooks for Lift. Use from a .pre-commit-config.yaml:
+#
+#   - repo: https://github.com/leeclarkuk/Lift
+#     rev: v0.1.0
+#     hooks:
+#       - id: lift-scan
+#         args: [-f, deploy/, --fail-on, high]
+#
+# The hook scans whole directories rather than the changed files: a binding
+# and the role it grants are often in different files, and scanning one
+# without the other gives wrong answers.
+- id: lift-scan
+  name: lift scan (Kubernetes RBAC)
+  description: Fail when Kubernetes RBAC manifests grant risky or escalatable access.
+  entry: lift scan
+  language: golang
+  pass_filenames: false
+  files: \.(ya?ml|json)$
+  args: [-f, ., --fail-on, high]
