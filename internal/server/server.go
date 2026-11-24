@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/leeclarkuk/Lift/internal/analysis"
+	"github.com/leeclarkuk/Lift/internal/history"
 	"github.com/leeclarkuk/Lift/internal/server/ui"
 )
 
@@ -37,6 +38,37 @@ type Options struct {
 	TLSCertFile, TLSKeyFile string
 	// Log receives request and error logs; nil discards them.
 	Log *slog.Logger
+	// Observer, when set, is told of each analysis, in order.
+	Observer Observer
+	// History, when set, serves the trend of findings at /api/v1/history.
+	History interface{ Entries() []history.Entry }
+	// Follow describes, for the overview, how the analysis keeps up with
+	// its input besides reloads.
+	Follow func() Follow
+}
+
+// Observer is told of each analysis the server runs.
+type Observer interface {
+	Analysed(res *analysis.Result)
+	Failed(err error, took time.Duration)
+}
+
+// Follow says how the dashboard keeps up with its input.
+type Follow struct {
+	// Watch is true when changes to the cluster start a new analysis.
+	Watch bool `json:"watch"`
+	// LastChange is when the watch last saw the cluster change.
+	LastChange *time.Time `json:"lastChange,omitempty"`
+	// Interval, when not zero, is how often the input is read again, in
+	// seconds.
+	Interval float64 `json:"interval,omitempty"`
+}
+
+func (s *Server) follow() Follow {
+	if s.opts.Follow == nil {
+		return Follow{}
+	}
+	return s.opts.Follow()
 }
 
 // Server is the dashboard. Create one with New.
@@ -103,16 +135,26 @@ func (s *Server) Handler() http.Handler { return s.handler }
 func (s *Server) Refresh(ctx context.Context) error {
 	s.refreshMu.Lock()
 	defer s.refreshMu.Unlock()
+	// However it was started, an analysis that hangs must not keep every
+	// later one waiting.
+	ctx, cancel := context.WithTimeout(ctx, refreshTimeout)
+	defer cancel()
 	start := time.Now()
 	res, err := s.opts.Load(ctx)
 	if err != nil {
 		s.lastErr.Store(&loadError{Message: err.Error(), At: time.Now()})
 		s.log.Error("analysis failed", "error", err)
+		if s.opts.Observer != nil {
+			s.opts.Observer.Failed(err, time.Since(start))
+		}
 		return err
 	}
 	res.Took = time.Since(start)
 	s.current.Store(res)
 	s.lastErr.Store(nil)
+	if s.opts.Observer != nil {
+		s.opts.Observer.Analysed(res)
+	}
 	s.log.Info("analysis loaded", "cluster", res.Snapshot.Cluster, "findings", res.Report.Summary.Total,
 		"took", res.Took.Round(time.Millisecond))
 	return nil
@@ -178,6 +220,7 @@ func (s *Server) routes() http.Handler {
 	api.HandleFunc("GET /api/v1/can", s.handleCan)
 	api.HandleFunc("GET /api/v1/graph", s.handleGraph)
 	api.HandleFunc("GET /api/v1/rules", s.handleRules)
+	api.HandleFunc("GET /api/v1/history", s.handleHistory)
 	api.HandleFunc("POST /api/v1/refresh", s.handleRefresh)
 	api.HandleFunc("/api/", func(w http.ResponseWriter, _ *http.Request) {
 		writeError(w, http.StatusNotFound, "no such API endpoint")

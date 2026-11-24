@@ -19,6 +19,7 @@
   --node-binding: #8a94a3;
   --node-role: #1f7a3d;
   --node-other: #b85c00;
+  --trend: #2f5bd3;
   font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
   font-size: 14px;
   color: var(--fg);
@@ -47,6 +48,7 @@
     --node-binding: #6b7584;
     --node-role: #56c27a;
     --node-other: #f0a040;
+    --trend: #6d8ff0;
   }
 }
 
@@ -362,7 +364,8 @@ main {
 .table.compact td {
   padding: 0.3rem 0.5rem;
 }
-.table td.num {
+.table td.num,
+.table th.num {
   text-align: right;
 }
 tr.expandable {
@@ -476,4 +479,77 @@ details.finding summary {
   display: flex;
   flex-direction: column;
   gap: 0.3rem;
+}
+
+/* Findings over time */
+.trend {
+  position: relative;
+  max-width: 760px;
+}
+.trend svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  touch-action: none;
+}
+.trend svg:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.trend-grid {
+  stroke: var(--border);
+  stroke-width: 1;
+}
+.trend-axis,
+.trend-label {
+  fill: var(--muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.trend-label {
+  fill: var(--fg);
+  font-weight: 600;
+}
+.trend-line {
+  fill: none;
+  stroke: var(--trend);
+  stroke-width: 2;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+.trend-dot {
+  fill: var(--trend);
+  stroke: var(--bg);
+  stroke-width: 2;
+}
+.trend-hover line {
+  stroke: var(--edge);
+  stroke-width: 1;
+  stroke-dasharray: 3 3;
+}
+.trend-tip {
+  position: absolute;
+  top: 8px;
+  pointer-events: none;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 6px 10px;
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: nowrap;
+  box-shadow: 0 2px 8px rgb(0 0 0 / 0.12);
+}
+.trend-tip-sev {
+  display: flex;
+  gap: 8px;
+  color: var(--muted);
+}
+.changes {
+  max-width: 760px;
+  margin-top: 12px;
+}
+.changes caption {
+  text-align: left;
+  padding-bottom: 4px;
 }

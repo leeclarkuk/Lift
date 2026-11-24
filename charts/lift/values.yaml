@@ -1,0 +1,150 @@
+# Lift watches the cluster it runs in, analyses its RBAC whenever it
+# changes, and serves the dashboard, metrics and notifications.
+
+image:
+  repository: ghcr.io/leeclarkuk/lift
+  # Defaults to the chart's appVersion.
+  tag: ""
+  # When set, used instead of the tag, e.g. sha256:...
+  digest: ""
+  pullPolicy: IfNotPresent
+
+# The cluster's name in the dashboard and notifications (default:
+# "in-cluster").
+clusterName: ""
+
+imagePullSecrets: []
+nameOverride: ""
+fullnameOverride: ""
+
+serviceAccount:
+  # Lift's identity: it can only read RBAC objects, namespaces, service
+  # accounts and workloads (and, with auth.mode kubernetes, ask the API
+  # server to check sign-in tokens).
+  create: true
+  name: ""
+  annotations: {}
+
+auth:
+  # Who may use the dashboard:
+  #   kubernetes  users sign in with a Kubernetes token and must be allowed
+  #               to list clusterrolebindings
+  #   token       a shared token (secrets: authToken)
+  #   oidc        an OpenID Connect provider (oidc below; secrets:
+  #               oidcClientSecret)
+  mode: kubernetes
+  # The URL users reach the dashboard at, e.g. https://lift.example.com.
+  # Needed for oidc; also links notifications to the dashboard.
+  externalURL: ""
+  oidc:
+    issuer: ""
+    clientID: ""
+    # At least one email pattern (e.g. "*@example.com") or group.
+    allowedEmails: []
+    allowedGroups: []
+    groupsClaim: groups
+    scopes: []
+  sessionTTL: 8h
+  # Sign sessions with secrets.sessionKey, so they survive restarts.
+  persistentSessions: false
+
+# Secrets Lift reads. Name an existing Secret holding them, or set
+# create and the values here (they then live in the release's values).
+# Keys that are absent are not used.
+secrets:
+  existingSecret: ""
+  create: false
+  authToken: ""
+  oidcClientSecret: ""
+  sessionKey: ""
+  slackWebhookURL: ""
+  webhookURL: ""
+  webhookSecret: ""
+
+watch:
+  enabled: true
+  # Analyse once the cluster has been quiet for debounce, and at most
+  # maxDelay after a change.
+  debounce: 5s
+  maxDelay: 1m
+
+# Read the rules and config again on a schedule too, e.g. 1h. Empty: on
+# changes and reloads only.
+refreshInterval: ""
+
+notifications:
+  # Only findings of this severity or worse are announced.
+  minSeverity: medium
+  # Slack and the webhook are used when their URLs are in secrets
+  # (slackWebhookURL, webhookURL; webhookSecret signs webhook requests).
+
+# Lift's config file (.lift.yaml): suppressions and rule settings. Edits
+# apply at the next analysis (after the next change to the cluster, a
+# reload, or refreshInterval), without a restart, once the kubelet has
+# updated the mounted file (up to a minute or so).
+config: {}
+#  suppressions:
+#    - rule: LIFT-001
+#      subject: "ServiceAccount/kube-system/*"
+#      reason: platform controllers
+
+history:
+  # Analyses kept in the trend.
+  size: 2000
+
+persistence:
+  # Keep the trend and the last findings on a volume, so that a new pod
+  # announces only what changed. Without it they survive container
+  # restarts, but not the pod being moved.
+  enabled: false
+  existingClaim: ""
+  storageClass: ""
+  size: 100Mi
+
+service:
+  type: ClusterIP
+  port: 80
+
+ingress:
+  enabled: false
+  className: ""
+  annotations: {}
+  hosts: []
+  #  - host: lift.example.com
+  tls: []
+  #  - secretName: lift-tls
+  #    hosts: [lift.example.com]
+
+metrics:
+  enabled: true
+  port: 9090
+  serviceMonitor:
+    # Needs the Prometheus Operator's CRDs.
+    enabled: false
+    interval: 1m
+    labels: {}
+
+networkPolicy:
+  # Admit traffic to Lift only on its ports, and only from these peers
+  # (NetworkPolicy "from" entries). Empty lists admit any pod.
+  enabled: true
+  dashboardFrom: []
+  metricsFrom: []
+  #  - namespaceSelector:
+  #      matchLabels:
+  #        kubernetes.io/metadata.name: monitoring
+
+resources:
+  requests:
+    cpu: 50m
+    memory: 128Mi
+  limits:
+    memory: 512Mi
+
+extraArgs: []
+podAnnotations: {}
+podLabels: {}
+nodeSelector: {}
+tolerations: []
+affinity: {}
+priorityClassName: ""

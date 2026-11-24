@@ -1,0 +1,206 @@
+{{- $mode := .Values.auth.mode }}
+{{- if not (has $mode (list "kubernetes" "token" "oidc")) }}
+{{- fail "auth.mode must be kubernetes, token or oidc" }}
+{{- end }}
+{{- $secret := include "lift.secretName" . }}
+{{- if and (ne $mode "kubernetes") (not $secret) }}
+{{- fail (printf "auth.mode %s needs secrets.existingSecret or secrets.create" $mode) }}
+{{- end }}
+{{- if eq $mode "oidc" }}
+{{- if not (and .Values.auth.oidc.issuer .Values.auth.oidc.clientID .Values.auth.externalURL) }}
+{{- fail "auth.mode oidc needs auth.oidc.issuer, auth.oidc.clientID and auth.externalURL" }}
+{{- end }}
+{{- if not (or .Values.auth.oidc.allowedEmails .Values.auth.oidc.allowedGroups) }}
+{{- fail "auth.mode oidc needs auth.oidc.allowedEmails or auth.oidc.allowedGroups" }}
+{{- end }}
+{{- end }}
+{{- if and .Values.auth.persistentSessions (not $secret) }}
+{{- fail "auth.persistentSessions needs a secret with sessionKey" }}
+{{- end }}
+{{- /* A Secret the chart creates must hold what Lift needs; an existing one is not checked here. */}}
+{{- if and .Values.secrets.create (not .Values.secrets.existingSecret) }}
+{{- if and (eq $mode "token") (not .Values.secrets.authToken) }}
+{{- fail "auth.mode token with secrets.create needs secrets.authToken" }}
+{{- end }}
+{{- if and .Values.auth.persistentSessions (not .Values.secrets.sessionKey) }}
+{{- fail "auth.persistentSessions with secrets.create needs secrets.sessionKey" }}
+{{- end }}
+{{- end }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "lift.fullname" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "lift.labels" . | nindent 4 }}
+spec:
+  # One replica: a second would announce every change twice.
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "lift.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "lift.selectorLabels" . | nindent 8 }}
+        {{- with .Values.podLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      {{- with .Values.podAnnotations }}
+      # No checksum of the config: Lift reads it again at each analysis,
+      # and a restart would lose what the next one is compared with.
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+    spec:
+      serviceAccountName: {{ include "lift.serviceAccountName" . }}
+      # Lift reads the cluster with its own token, mounted below.
+      automountServiceAccountToken: true
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.priorityClassName }}
+      priorityClassName: {{ . }}
+      {{- end }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: lift
+          image: {{ include "lift.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args:
+            - serve
+            - --in-cluster
+            - --listen=:8080
+            - --auth={{ $mode }}
+            - --config=/etc/lift/config.yaml
+            - --history-file=/data/history.json
+            - --history-size={{ .Values.history.size }}
+            - --notify-min-severity={{ .Values.notifications.minSeverity }}
+            - --session-ttl={{ .Values.auth.sessionTTL }}
+            {{- with .Values.clusterName }}
+            - --cluster={{ . }}
+            {{- end }}
+            {{- if .Values.watch.enabled }}
+            - --watch
+            - --debounce={{ .Values.watch.debounce }}
+            - --max-delay={{ .Values.watch.maxDelay }}
+            {{- end }}
+            {{- with .Values.refreshInterval }}
+            - --refresh-interval={{ . }}
+            {{- end }}
+            {{- if .Values.metrics.enabled }}
+            - --metrics-listen=:{{ .Values.metrics.port }}
+            {{- end }}
+            {{- with .Values.auth.externalURL }}
+            - --external-url={{ . }}
+            {{- end }}
+            {{- if eq $mode "oidc" }}
+            - --oidc-issuer={{ .Values.auth.oidc.issuer }}
+            - --oidc-client-id={{ .Values.auth.oidc.clientID }}
+            - --oidc-groups-claim={{ .Values.auth.oidc.groupsClaim }}
+            {{- range .Values.auth.oidc.allowedEmails }}
+            - --oidc-allowed-email={{ . }}
+            {{- end }}
+            {{- range .Values.auth.oidc.allowedGroups }}
+            - --oidc-allowed-group={{ . }}
+            {{- end }}
+            {{- range .Values.auth.oidc.scopes }}
+            - --oidc-scope={{ . }}
+            {{- end }}
+            {{- end }}
+            {{- if .Values.auth.persistentSessions }}
+            - --session-key-file=/etc/lift-secrets/sessionKey
+            {{- end }}
+            {{- range .Values.extraArgs }}
+            - {{ . | quote }}
+            {{- end }}
+          {{- if $secret }}
+          env:
+            {{- range $env, $key := dict "LIFT_AUTH_TOKEN" "authToken" "LIFT_OIDC_CLIENT_SECRET" "oidcClientSecret" "LIFT_SLACK_WEBHOOK_URL" "slackWebhookURL" "LIFT_WEBHOOK_URL" "webhookURL" "LIFT_WEBHOOK_SECRET" "webhookSecret" }}
+            - name: {{ $env }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $secret }}
+                  key: {{ $key }}
+                  optional: true
+            {{- end }}
+          {{- end }}
+          ports:
+            - name: http
+              containerPort: 8080
+            {{- if .Values.metrics.enabled }}
+            - name: metrics
+              containerPort: {{ .Values.metrics.port }}
+            {{- end }}
+          # Lift listens once the first analysis is done, which on a big
+          # cluster takes a while.
+          startupProbe:
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: 5
+            failureThreshold: 120
+          livenessProbe:
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: 20
+          readinessProbe:
+            httpGet: {path: /readyz, port: http}
+            periodSeconds: 10
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          {{- with .Values.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          volumeMounts:
+            - name: config
+              mountPath: /etc/lift
+              readOnly: true
+            - name: data
+              mountPath: /data
+            {{- if .Values.auth.persistentSessions }}
+            - name: secrets
+              mountPath: /etc/lift-secrets
+              readOnly: true
+            {{- end }}
+      volumes:
+        - name: config
+          configMap:
+            name: {{ include "lift.fullname" . }}
+        - name: data
+          {{- if .Values.persistence.enabled }}
+          persistentVolumeClaim:
+            claimName: {{ default (include "lift.fullname" .) .Values.persistence.existingClaim }}
+          {{- else }}
+          emptyDir: {}
+          {{- end }}
+        {{- if .Values.auth.persistentSessions }}
+        - name: secrets
+          secret:
+            secretName: {{ $secret }}
+            items:
+              - key: sessionKey
+                path: sessionKey
+        {{- end }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}

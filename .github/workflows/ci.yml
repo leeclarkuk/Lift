@@ -58,6 +58,56 @@ jobs:
         run: |
           PATH=$PWD/bin:$PATH kubectl lift who-can impersonate serviceaccounts -n lift-e2e > who.txt
           grep -q 'User/lift-e2e-dev' who.txt
+      - name: Watch the cluster
+        # A new cluster-admin binding is announced once, counted in the
+        # metrics, and announced as resolved once deleted.
+        env:
+          LIFT_E2E_KUBECONFIG: /home/runner/.kube/config
+          LIFT_E2E_CONTEXT: kind-lift
+        run: go test -tags e2e -run E2E -count=1 -v ./internal/cli/
+      - name: Install the Helm chart
+        run: |
+          docker build -t lift:ci .
+          kind load docker-image lift:ci --name lift
+          helm install lift charts/lift -n lift --create-namespace --wait --timeout 5m \
+            --set image.repository=lift,image.tag=ci,image.pullPolicy=Never,clusterName=kind-ci
+      - name: Check the deployed dashboard and metrics
+        run: |
+          kubectl -n lift port-forward svc/lift 18080:80 19090:9090 &
+          sleep 5
+          kubectl -n lift create sa reader
+          kubectl create clusterrolebinding lift-ci-reader --clusterrole=cluster-admin --serviceaccount=lift:reader
+          token=$(kubectl -n lift create token reader)
+          test "$(curl -s -o /dev/null -w '%{http_code}' localhost:18080/api/v1/overview)" = 401
+          curl -sf -H "Authorization: Bearer $token" localhost:18080/api/v1/overview > overview.json
+          jq -e '.cluster == "kind-ci" and .follow.watch == true' overview.json
+          curl -sf localhost:19090/metrics > metrics.txt
+          grep -q 'lift_analyses_total{result="success"}' metrics.txt
+          grep -q 'lift_findings{rule="LIFT-001"' metrics.txt
+      - name: Show Lift's logs
+        if: failure()
+        run: kubectl -n lift logs deploy/lift --tail=200 || true
+  chart:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: azure/setup-helm@v4
+      - run: helm lint charts/lift
+      - name: Render every option
+        run: |
+          helm template t charts/lift > /dev/null
+          helm template t charts/lift --set auth.mode=oidc,auth.oidc.issuer=https://id.example.com,auth.oidc.clientID=lift \
+            --set auth.externalURL=https://lift.example.com,auth.oidc.allowedEmails[0]=*@example.com \
+            --set secrets.create=true,secrets.oidcClientSecret=x,persistence.enabled=true \
+            --set metrics.serviceMonitor.enabled=true,ingress.enabled=true,ingress.hosts[0].host=lift.example.com > /dev/null
+      - name: Refuse incomplete settings
+        # Not "! helm ...": set -e ignores a negated command's status.
+        run: |
+          for set in auth.mode=token auth.mode=oidc,secrets.create=true auth.mode=magic; do
+            if helm template t charts/lift --set "$set" > /dev/null 2>&1; then
+              echo "accepted --set $set"; exit 1
+            fi
+          done
   ui:
     # Builds the dashboard into the binary and drives it in a browser.
     runs-on: ubuntu-latest

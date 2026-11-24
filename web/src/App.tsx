@@ -19,7 +19,11 @@ const nav: [string, string][] = [
   ["rules", "Rules"],
 ];
 
-type Session = { state: "loading" } | { state: "in"; me: Me } | { state: "out"; auth: AuthInfo } | { state: "error"; message: string };
+// How often the dashboard looks for a newer analysis while Lift follows
+// the cluster.
+const pollMs = 15_000;
+
+type Session ={ state: "loading" } | { state: "in"; me: Me } | { state: "out"; auth: AuthInfo } | { state: "error"; message: string };
 
 export function App() {
   const [session, setSession] = useState<Session>({ state: "loading" });
@@ -63,6 +67,26 @@ function Shell({ me, onSignedOut }: { me: Me; onSignedOut: () => void }) {
       if (e instanceof SignInRequired) signIn(e);
     });
   }, [version, signIn]);
+
+  // While Lift follows the cluster, analyses happen without a reload here:
+  // look for a newer one now and then, and refetch every page when there is.
+  const following = status !== null && (status.follow.watch || (status.follow.interval ?? 0) > 0);
+  const analysedAt = status?.analysedAt;
+  useEffect(() => {
+    if (!following) return;
+    const t = setInterval(() => {
+      if (document.hidden) return;
+      api.overview().then(
+        (o) => {
+          if (o.analysedAt !== analysedAt) setVersion((v) => v + 1);
+        },
+        (e: unknown) => {
+          if (e instanceof SignInRequired) signIn(e);
+        },
+      );
+    }, pollMs);
+    return () => clearInterval(t);
+  }, [following, analysedAt, signIn]);
 
   const reload = async () => {
     setReloading(true);

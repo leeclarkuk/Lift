@@ -1,0 +1,11 @@
+apiVersion: v2
+name: lift
+description: Kubernetes RBAC and effective-access analyser, watching the cluster it runs in
+type: application
+# Set from the release tag when the chart is packaged.
+version: 0.1.0
+appVersion: "0.1.0"
+home: https://github.com/leeclarkuk/Lift
+sources:
+  - https://github.com/leeclarkuk/Lift
+keywords: [rbac, security, kubernetes]

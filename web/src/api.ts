@@ -85,6 +85,23 @@ export interface Overview {
   topTargets: { target: string; severity: Severity; count: number }[];
   warnings: string[];
   lastError?: { message: string; at: string };
+  follow: Follow;
+}
+
+// How the analysis keeps up with its input, besides reloads.
+export interface Follow {
+  watch: boolean;
+  lastChange?: string;
+  interval?: number; // seconds
+}
+
+export interface HistoryEntry {
+  at: string;
+  total: number;
+  bySeverity: Record<string, number>;
+  suppressed: number;
+  new: number;
+  resolved: number;
 }
 
 export interface SubjectSummary {
@@ -284,6 +301,7 @@ export const api = {
   graph: (key: string, all?: boolean) =>
     call<GraphData>("GET", "/api/v1/graph" + query({ subject: key, all: all === undefined ? undefined : String(all) })),
   rules: () => call<Rule[]>("GET", "/api/v1/rules"),
+  history: () => call<HistoryEntry[]>("GET", "/api/v1/history"),
   refresh: () => call<{ analysedAt: string }>("POST", "/api/v1/refresh"),
   signIn: (token: string) => call<{ name: string }>("POST", "/auth/token", { token }),
   signOut: () => call<void>("POST", "/auth/logout"),

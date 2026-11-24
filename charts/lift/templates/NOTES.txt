@@ -1,0 +1,21 @@
+Lift is analysing the cluster{{ if .Values.watch.enabled }} and watching it for changes{{ end }}.
+
+Open the dashboard:
+{{- if .Values.ingress.enabled }}
+{{- range .Values.ingress.hosts }}
+  https://{{ .host }}
+{{- end }}
+{{- else }}
+  kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "lift.fullname" . }} 8080:{{ .Values.service.port }}
+  then http://127.0.0.1:8080
+{{- end }}
+{{- if eq .Values.auth.mode "kubernetes" }}
+
+Sign in with a Kubernetes token of a user allowed to list clusterrolebindings, e.g.:
+  kubectl create token <service-account> -n <namespace>
+{{- end }}
+{{- if not .Values.persistence.enabled }}
+
+The trend of findings lives in the pod: set persistence.enabled to keep it
+when the pod moves, and to announce only what changed meanwhile.
+{{- end }}

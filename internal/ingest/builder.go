@@ -156,6 +156,9 @@ func NewBuilder(opts Options) *Builder {
 	}
 }
 
+// Warn adds a warning to the snapshot.
+func (b *Builder) Warn(msg string) { b.warnings = append(b.warnings, msg) }
+
 func (b *Builder) warnf(format string, args ...any) {
 	b.warnings = append(b.warnings, fmt.Sprintf(format, args...))
 }

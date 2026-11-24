@@ -1,0 +1,8 @@
+.git
+bin
+dist
+web/node_modules
+web/test-results
+web/playwright-report
+internal/server/ui/dist/*
+!internal/server/ui/dist/.gitkeep

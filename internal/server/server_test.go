@@ -329,6 +329,30 @@ func TestRefresh(t *testing.T) {
 	}
 }
 
+func TestRefreshTimesOut(t *testing.T) {
+	ok := fixtureLoader(t)
+	hang := false
+	s, _ := newTestServer(t, Options{Load: func(ctx context.Context) (*analysis.Result, error) {
+		if hang {
+			<-ctx.Done() // a load that only ends when it is given up
+			return nil, ctx.Err()
+		}
+		return ok(ctx)
+	}})
+	old := refreshTimeout
+	refreshTimeout = 50 * time.Millisecond
+	t.Cleanup(func() { refreshTimeout = old })
+	hang = true
+	// A caller without a deadline of its own, as background refreshes are.
+	if err := s.Refresh(context.Background()); !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("a hanging analysis should time out: %v", err)
+	}
+	hang = false
+	if err := s.Refresh(context.Background()); err != nil {
+		t.Errorf("the next refresh should run: %v", err)
+	}
+}
+
 func TestNotReady(t *testing.T) {
 	s, err := New(Options{Listen: "127.0.0.1:0", Load: fixtureLoader(t)})
 	if err != nil {

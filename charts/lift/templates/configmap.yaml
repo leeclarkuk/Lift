@@ -1,0 +1,14 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "lift.fullname" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "lift.labels" . | nindent 4 }}
+data:
+  config.yaml: |
+    {{- if .Values.config }}
+    {{- toYaml .Values.config | nindent 4 }}
+    {{- else }}
+    {}
+    {{- end }}
