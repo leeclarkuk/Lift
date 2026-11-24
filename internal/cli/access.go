@@ -97,7 +97,7 @@ func newWhoCanCommand() *cobra.Command {
   lift who-can get /metrics --url -f rbac.yaml`,
 		Args: cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			snap, err := src.load()
+			snap, err := src.load(cmd.Context())
 			if err != nil {
 				return err
 			}
@@ -167,7 +167,7 @@ func newCanCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			snap, err := src.load()
+			snap, err := src.load(cmd.Context())
 			if err != nil {
 				return err
 			}
@@ -245,7 +245,7 @@ func newExplainCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			snap, err := src.load()
+			snap, err := src.load(cmd.Context())
 			if err != nil {
 				return err
 			}

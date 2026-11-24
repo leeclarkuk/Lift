@@ -54,9 +54,31 @@ func TestSnapshotSummaryWarnsOnStderr(t *testing.T) {
 	}
 }
 
+// TestMain points KUBECONFIG at nothing, so tests without file input can
+// never read a real cluster from the developer's kubeconfig.
+func TestMain(m *testing.M) {
+	dir, err := os.MkdirTemp("", "lift-cli-test")
+	if err != nil {
+		panic(err)
+	}
+	os.Setenv("KUBECONFIG", filepath.Join(dir, "no-kubeconfig"))
+	os.Unsetenv("KUBERNETES_SERVICE_HOST")
+	os.Setenv("HOME", dir) // ~/.kube/config
+	code := m.Run()
+	os.RemoveAll(dir)
+	os.Exit(code)
+}
+
 func TestSnapshotErrors(t *testing.T) {
-	if _, _, err := run(t, "snapshot"); err == nil {
-		t.Error("expected error without -f")
+	// No file input means the live cluster, and there is no kubeconfig.
+	if _, _, err := run(t, "snapshot"); err == nil || !strings.Contains(err.Error(), "kubeconfig") {
+		t.Errorf("expected a kubeconfig error without input, got %v", err)
+	}
+	if _, _, err := run(t, "snapshot", "-f", "../../testdata/ingest/multi.yaml", "--context", "prod"); err == nil || !strings.Contains(err.Error(), "not both") {
+		t.Errorf("files and live flags together: %v", err)
+	}
+	if _, _, err := run(t, "snapshot", "--in-cluster"); err == nil || !strings.Contains(err.Error(), "in-cluster") {
+		t.Errorf("--in-cluster outside a pod: %v", err)
 	}
 	if _, _, err := run(t, "snapshot", "-o", "xml", "-f", "../../testdata/ingest/multi.yaml"); err == nil {
 		t.Error("expected error for unknown format")

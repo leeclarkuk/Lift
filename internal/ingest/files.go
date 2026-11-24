@@ -42,17 +42,25 @@ func LoadFiles(paths []string, opts Options) (*model.Snapshot, error) {
 		return nil, errors.New("no input paths given")
 	}
 	b := NewBuilder(opts)
+	if err := b.AddPaths(paths); err != nil {
+		return nil, err
+	}
+	return b.Snapshot(), nil
+}
+
+// AddPaths adds the manifests at the given paths, as LoadFiles describes.
+func (b *Builder) AddPaths(paths []string) error {
 	read := map[string]bool{} // files already read, by resolved absolute path
 	for _, p := range paths {
 		if p == "-" {
 			if err := b.AddReader(os.Stdin, "<stdin>"); err != nil {
-				return nil, err
+				return err
 			}
 			continue
 		}
 		files, err := b.expand(p)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		for _, f := range files {
 			// Overlapping inputs (a directory and a file inside it) would
@@ -69,11 +77,11 @@ func LoadFiles(paths []string, opts Options) (*model.Snapshot, error) {
 			}
 			read[id] = true
 			if err := b.addFile(f); err != nil {
-				return nil, err
+				return err
 			}
 		}
 	}
-	return b.Snapshot(), nil
+	return nil
 }
 
 func (b *Builder) expand(p string) ([]inputFile, error) {
@@ -167,6 +175,9 @@ func (b *Builder) AddReader(r io.Reader, origin string) error {
 			return fmt.Errorf("%s: document %d: %w", origin, doc, err)
 		}
 		b.pos.start, b.pos.first, b.pos.raw, b.pos.items, b.pos.item = start, firstContentLine(lines, start), raw, nil, -1
+		if b.resolve != nil {
+			b.pos.file, b.pos.lineless = b.resolve(lines, obj), true
+		}
 		return b.AddObject(obj, origin)
 	})
 }

@@ -34,6 +34,30 @@ jobs:
           test -s lift.sarif
           grep -q '"ruleId": "LIFT-001"' lift.sarif
           grep -q 'testdata/graph/' lift.sarif
+  e2e:
+    # Scans a real kind cluster, directly and as a kubectl plugin.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - uses: helm/kind-action@v1
+        with:
+          cluster_name: lift
+      - run: kubectl apply --wait -f testdata/e2e/rbac.yaml
+      - run: go build -o bin/ ./cmd/lift ./cmd/kubectl-lift
+      - name: Scan the cluster
+        run: |
+          code=0
+          bin/lift scan --context kind-lift --fail-on critical -o json > scan.json || code=$?
+          test "$code" = 2
+          jq -e '[.findings[] | select(.ruleID == "LIFT-001" and .target == "User/lift-e2e-dev")] | length == 1' scan.json
+          jq -e '[.findings[] | select(.ruleID == "LIFT-019" and .target == "ServiceAccount/lift-e2e/deployer")] | length == 1' scan.json
+      - name: Run as a kubectl plugin
+        run: |
+          PATH=$PWD/bin:$PATH kubectl lift who-can impersonate serviceaccounts -n lift-e2e > who.txt
+          grep -q 'User/lift-e2e-dev' who.txt
   lint:
     runs-on: ubuntu-latest
     steps:

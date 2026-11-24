@@ -1,0 +1,36 @@
+# Applied to a throwaway kind cluster in CI; lift scans the live cluster
+# and must report these. Uses the cluster's own built-in roles.
+apiVersion: v1
+kind: Namespace
+metadata: {name: lift-e2e}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: deployer, namespace: lift-e2e}
+---
+# deployer is a cluster admin.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: lift-e2e-deployer-admin}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: cluster-admin}
+subjects: [{kind: ServiceAccount, name: deployer, namespace: lift-e2e}]
+---
+# dev can edit lift-e2e, so can run pods as deployer: an escalation to
+# cluster admin.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: dev-edit, namespace: lift-e2e}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: edit}
+subjects: [{kind: User, name: lift-e2e-dev}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: api, namespace: lift-e2e}
+spec:
+  replicas: 0
+  selector: {matchLabels: {app: api}}
+  template:
+    metadata: {labels: {app: api}}
+    spec:
+      serviceAccountName: deployer
+      containers: [{name: api, image: registry.k8s.io/pause:3.10}]
