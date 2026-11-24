@@ -4,19 +4,20 @@ Kubernetes RBAC and effective-access analyser: a single Go binary that finds
 risky permissions and answers "who can *effectively* do X?" — including
 impersonation, escalate/bind, and pod-creation → service-account escalation.
 
-> Status: early development (phase 5 of 8: live clusters, Helm, Kustomize and the kubectl plugin).
+> Status: early development (phase 6 of 8: the dashboard).
 
 ## Build
 
 ```sh
-make build        # → bin/lift and bin/kubectl-lift
+make ui build     # → bin/lift and bin/kubectl-lift, with the dashboard UI (needs Node.js)
+make build        # without Node.js: the same, but `lift serve` serves only its API
 make test
 ```
 
 ## Input
 
-Every command (`scan`, `who-can`, `can`, `explain`, `snapshot`) reads the
-same inputs.
+Every command (`scan`, `who-can`, `can`, `explain`, `snapshot`, `serve`)
+reads the same inputs.
 
 ```sh
 lift scan                                   # the cluster in the current kubeconfig context
@@ -143,6 +144,76 @@ lift scan -f ./manifests --fail-on high --report sarif=lift.sarif --report junit
 Findings record where their objects are defined (`locations` in JSON):
 the role or binding itself, or, for a subject, the bindings on the access
 paths shown, including the binding that enables an escalation.
+
+## Dashboard
+
+```sh
+lift serve                          # the current kube context, on http://127.0.0.1:8080
+lift serve -f ./manifests           # any input, as for scan
+```
+
+`lift serve` analyses the input and serves a web dashboard:
+
+- **Overview**: findings by severity, the top rules and the riskiest subjects and roles.
+- **Findings**: filter by severity, rule and text; each finding explains why, how to fix
+  it and where it is defined.
+- **Who can**: who can make a request, directly or by escalation, with the path for each.
+- **Subjects** and **Roles**: for a subject, a resource × verb matrix of what it can do
+  in each namespace, the identities it can act as, its bindings and workloads, and a graph
+  of its access paths; for a role, its rules (with aggregated ones), who is bound to it and
+  its findings.
+- **Rules**: what each rule checks and how many findings it has.
+
+**Reload** reads the input, `.lift.yaml` and the rules again. Continuous updates
+from a cluster come in a later version.
+
+### Signing in
+
+With no sign-in, `lift serve` listens only on a loopback address and answers
+only requests addressed to `localhost` (so a web page cannot reach it through
+DNS rebinding). On any other address, choose an `--auth` mode:
+
+| `--auth` | Who gets in | Setup |
+| --- | --- | --- |
+| `token` | anyone with a shared secret | `--auth-token-file`, or `$LIFT_AUTH_TOKEN` (16+ characters) |
+| `oidc` | users of an OpenID Connect provider in `--oidc-allowed-email` (patterns like `*@example.com`; not emails the provider marks unverified) or `--oidc-allowed-group` | `--oidc-issuer`, `--oidc-client-id`, `--oidc-client-secret-file` (or `$LIFT_OIDC_CLIENT_SECRET`), `--external-url`; register `EXTERNAL_URL/auth/callback` with the provider |
+| `kubernetes` | Kubernetes users allowed to list clusterrolebindings, signing in with a token (e.g. `kubectl create token`) | Lift's identity needs `create` on `tokenreviews` and `subjectaccessreviews` |
+
+```sh
+lift serve --listen :8080 --auth token --auth-token-file /etc/lift/token
+lift serve --in-cluster --listen :8080 --auth kubernetes
+lift serve --listen :8443 --tls-cert-file tls.crt --tls-key-file tls.key \
+  --auth oidc --external-url https://lift.example.com \
+  --oidc-issuer https://accounts.example.com --oidc-client-id lift \
+  --oidc-client-secret-file /etc/lift/oidc-secret --oidc-allowed-email '*@example.com'
+```
+
+The page signs in once and keeps a session cookie (`--session-ttl`, 8h by
+default; HTTPS-only when served over HTTPS or `--external-url` is `https`).
+Sessions are signed with a random key, so they end when Lift restarts; give
+replicas a shared key with `--session-key-file`. Scripts can skip the cookie
+and send `Authorization: Bearer` with the token, Kubernetes token or OIDC ID
+token.
+
+### API
+
+The dashboard's JSON API is under `/api/v1/`: `overview`, `findings`
+(`?severity=&rule=&target=&namespace=&q=&suppressed=`), `subjects`,
+`subject?subject=sa/NS/NAME`, `roles`, `role?role=ClusterRole/NAME`,
+`who-can?verb=&resource=&namespace=`, `can?subject=&verb=&resource=`,
+`graph?subject=`, `rules`, and `POST refresh` (with an `X-Lift-Request`
+header). `/healthz` and `/readyz` are for probes.
+
+### Developing the UI
+
+The UI is React and TypeScript in `web/`, built by Vite into
+`internal/server/ui/dist` and embedded in the binary.
+
+```sh
+lift serve -f testdata/graph &          # the API, on :8080
+cd web && npm ci && npm run dev         # the UI with live reload, proxying /api
+make ui build ui-test                   # browser tests (Playwright) against bin/lift
+```
 
 ## CI
 

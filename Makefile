@@ -8,12 +8,22 @@ LDFLAGS := -s -w \
 	-X $(PKG)/internal/version.Commit=$(COMMIT) \
 	-X $(PKG)/internal/version.Date=$(DATE)
 
-.PHONY: all build test lint fmt tidy clean
+.PHONY: all build ui ui-test test lint fmt tidy clean
 
-all: lint test build
+all: lint test ui build
 
+# Embeds the dashboard UI if `make ui` has built it; without it, `lift serve`
+# serves only the API.
 build:
 	CGO_ENABLED=0 go build -trimpath -ldflags '$(LDFLAGS)' -o bin/ ./cmd/lift ./cmd/kubectl-lift
+
+# Builds the dashboard UI (web/) into internal/server/ui/dist. Needs Node.js.
+ui:
+	cd web && npm ci && npm run build
+
+# Browser tests of the dashboard against bin/lift; run `make ui build` first.
+ui-test:
+	cd web && npx playwright test
 
 test:
 	go test -race -cover ./...
@@ -28,4 +38,5 @@ tidy:
 	go mod tidy
 
 clean:
-	rm -rf bin dist
+	rm -rf bin dist web/node_modules web/test-results web/playwright-report
+	find internal/server/ui/dist -mindepth 1 ! -name .gitkeep -delete

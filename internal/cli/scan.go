@@ -4,18 +4,16 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
 
+	"github.com/leeclarkuk/Lift/internal/analysis"
 	"github.com/leeclarkuk/Lift/internal/config"
 	"github.com/leeclarkuk/Lift/internal/findings"
-	"github.com/leeclarkuk/Lift/internal/graph"
 	"github.com/leeclarkuk/Lift/internal/output"
 	"github.com/leeclarkuk/Lift/internal/rules"
-	"github.com/leeclarkuk/Lift/internal/version"
 )
 
 // ExitCodeError carries a specific process exit code.
@@ -180,21 +178,12 @@ func newScanCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			fs, err := engine.Evaluate(graph.Build(snap))
+			res, err := analysis.Run(snap, engine, cfg.Suppressions, time.Now())
 			if err != nil {
 				return err
 			}
-			if fs == nil {
-				fs = []findings.Finding{} // "findings": [] in JSON, not null
-			}
-			report := &output.Report{Cluster: snap.Cluster, Findings: fs, Warnings: snap.Warnings,
-				FailOn: threshold, Version: version.Version}
-			for _, r := range engine.Rules() {
-				report.Rules = append(report.Rules, output.Rule{ID: r.ID, Title: r.Title, Severity: r.Severity,
-					Category: r.Category, Description: r.Description, Remediation: r.Remediation})
-			}
-			sort.Slice(report.Rules, func(i, j int) bool { return report.Rules[i].ID < report.Rules[j].ID })
-			report.Warnings = append(report.Warnings, findings.Apply(fs, cfg.Suppressions, time.Now())...)
+			report, fs := res.Report, res.Report.Findings
+			report.FailOn = threshold
 
 			if writeBaseline != "" {
 				b := findings.NewBaseline(fs)

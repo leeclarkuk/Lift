@@ -3,3 +3,9 @@
 *.test
 *.out
 .DS_Store
+# Built by make ui; only the placeholder is committed.
+/internal/server/ui/dist/*
+!/internal/server/ui/dist/.gitkeep
+/web/node_modules/
+/web/test-results/
+/web/playwright-report/

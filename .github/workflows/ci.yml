@@ -58,6 +58,29 @@ jobs:
         run: |
           PATH=$PWD/bin:$PATH kubectl lift who-can impersonate serviceaccounts -n lift-e2e > who.txt
           grep -q 'User/lift-e2e-dev' who.txt
+  ui:
+    # Builds the dashboard into the binary and drives it in a browser.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v5
+        with:
+          node-version: lts/*
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: make ui build
+      - run: npx playwright install --with-deps chromium
+        working-directory: web
+      - run: make ui-test
+      - uses: actions/upload-artifact@v5
+        if: failure()
+        with:
+          name: playwright-traces
+          path: web/test-results
+          retention-days: 7
   lint:
     runs-on: ubuntu-latest
     steps:
