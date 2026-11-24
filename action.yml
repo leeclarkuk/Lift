@@ -1,0 +1,110 @@
+name: Lift RBAC scan
+description: Scan Kubernetes RBAC manifests for risky and escalatable access, and fail on findings at or above a severity.
+branding:
+  icon: shield
+  color: blue
+
+inputs:
+  path:
+    description: Manifest files or directories to scan, one per line.
+    default: .
+  fail-on:
+    description: Fail when a finding has at least this severity (critical, high, medium, low, info). Empty never fails.
+    default: high
+  baseline:
+    description: Baseline file; only findings not in it can fail the scan.
+    default: ""
+  config:
+    description: Config file (default .lift.yaml in the working directory, if present).
+    default: ""
+  args:
+    description: Extra arguments for lift scan, one per line (e.g. --disable LIFT-035).
+    default: ""
+  sarif-file:
+    description: Where to write the SARIF report.
+    default: lift.sarif
+  upload-sarif:
+    description: Upload the SARIF report to GitHub code scanning (needs security-events write permission).
+    default: "false"
+  job-summary:
+    description: Write a Markdown report to the job summary.
+    default: "true"
+  go-version:
+    description: Go version used to build Lift.
+    default: stable
+
+outputs:
+  exit-code:
+    description: lift scan's exit code (0 no failing findings, 1 error, 2 findings at or above fail-on).
+    value: ${{ steps.scan.outputs.exit-code }}
+  sarif-file:
+    description: Path of the SARIF report.
+    value: ${{ inputs.sarif-file }}
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-go@v6
+      with:
+        go-version: ${{ inputs.go-version }}
+        cache: false
+
+    - name: Build Lift
+      shell: bash
+      working-directory: ${{ github.action_path }}
+      run: CGO_ENABLED=0 go build -trimpath -o "$RUNNER_TEMP/lift" ./cmd/lift
+
+    - name: Scan
+      id: scan
+      shell: bash
+      # Inputs reach the script through the environment, never by
+      # interpolation, so their contents cannot inject shell code.
+      env:
+        LIFT_PATH: ${{ inputs.path }}
+        LIFT_FAIL_ON: ${{ inputs.fail-on }}
+        LIFT_BASELINE: ${{ inputs.baseline }}
+        LIFT_CONFIG: ${{ inputs.config }}
+        LIFT_ARGS: ${{ inputs.args }}
+        LIFT_SARIF: ${{ inputs.sarif-file }}
+        LIFT_SUMMARY: ${{ inputs.job-summary }}
+      run: |
+        args=(scan --report "sarif=$LIFT_SARIF")
+        while IFS= read -r p; do
+          [ -n "$p" ] && args+=(-f "$p")
+        done <<< "$LIFT_PATH"
+        [ -n "$LIFT_FAIL_ON" ] && args+=(--fail-on "$LIFT_FAIL_ON")
+        [ -n "$LIFT_BASELINE" ] && args+=(--baseline "$LIFT_BASELINE")
+        [ -n "$LIFT_CONFIG" ] && args+=(--config "$LIFT_CONFIG")
+        [ "$LIFT_SUMMARY" = "true" ] && args+=(--report "markdown=$RUNNER_TEMP/lift-summary.md")
+        # Each line is split on whitespace (no glob expansion).
+        while IFS= read -r line; do
+          read -ra words <<< "$line"
+          args+=("${words[@]}")
+        done <<< "$LIFT_ARGS"
+
+        set +e
+        "$RUNNER_TEMP/lift" "${args[@]}"
+        code=$?
+        set -e
+        echo "exit-code=$code" >> "$GITHUB_OUTPUT"
+        if [ -f "$RUNNER_TEMP/lift-summary.md" ]; then
+          cat "$RUNNER_TEMP/lift-summary.md" >> "$GITHUB_STEP_SUMMARY"
+        fi
+
+    - name: Upload SARIF
+      if: ${{ always() && inputs.upload-sarif == 'true' && hashFiles(inputs.sarif-file) != '' }}
+      uses: github/codeql-action/upload-sarif@v4
+      with:
+        sarif_file: ${{ inputs.sarif-file }}
+        category: lift
+
+    - name: Result
+      shell: bash
+      env:
+        CODE: ${{ steps.scan.outputs.exit-code }}
+      run: |
+        case "$CODE" in
+          0) echo "Lift: no findings at or above the threshold." ;;
+          2) echo "::error title=Lift::RBAC findings at or above the fail-on threshold"; exit 2 ;;
+          *) echo "::error title=Lift::lift scan failed (exit $CODE)"; exit 1 ;;
+        esac

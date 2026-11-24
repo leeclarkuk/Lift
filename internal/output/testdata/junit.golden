@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuites name="lift" tests="5" failures="1" skipped="3">
+  <testsuite name="LIFT-001: Subject is effectively a cluster admin" tests="1" failures="1" skipped="0">
+    <testcase name="User/dev-user (cluster)" classname="lift.LIFT-001" file="manifests/rbac.yaml" line="10">
+      <failure message="Subject is effectively a cluster admin" type="critical"><![CDATA[Full control.
+
+path: ⇒[create-workload in ci] ServiceAccount/ci/deployer → ClusterRoleBinding/deployer-admin → ClusterRole/cluster-admin
+defined in: manifests/rbac.yaml:10 (RoleBinding/ci/dev-deploys)
+defined in: manifests/admin.yaml:3 (ClusterRoleBinding/deployer-admin)
+
+remediation: Remove the binding.
+]]></failure>
+    </testcase>
+  </testsuite>
+  <testsuite name="LIFT-003: Subject can read secrets in a namespace" tests="2" failures="0" skipped="2">
+    <testcase name="User/a|b (dev)" classname="lift.LIFT-003" file="manifests/dev.yaml" line="1">
+      <skipped message="in baseline"></skipped>
+    </testcase>
+    <testcase name="ServiceAccount/ci/builder (ci)" classname="lift.LIFT-003">
+      <skipped message="suppressed: build needs it"></skipped>
+    </testcase>
+  </testsuite>
+  <testsuite name="LIFT-035: Role is not used" tests="1" failures="0" skipped="1">
+    <testcase name="ClusterRole/old (cluster)" classname="lift.LIFT-035">
+      <skipped message="below --fail-on high"></skipped>
+    </testcase>
+  </testsuite>
+  <testsuite name="LIFT-040: Unauthenticated users are granted access" tests="1" failures="0" skipped="0">
+    <testcase name="no findings" classname="lift.LIFT-040"></testcase>
+  </testsuite>
+</testsuites>

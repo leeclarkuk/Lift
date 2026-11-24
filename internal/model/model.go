@@ -55,6 +55,13 @@ type PolicyRule struct {
 	NonResourceURLs []string `json:"nonResourceURLs,omitempty"`
 }
 
+// Source is where an object was defined, for objects read from files.
+type Source struct {
+	File string `json:"file"`
+	// Line is the 1-based line the object starts on; 0 when unknown.
+	Line int `json:"line,omitempty"`
+}
+
 // Role is a Role or ClusterRole (distinguished by Kind).
 type Role struct {
 	Kind      string            `json:"kind"`
@@ -65,6 +72,7 @@ type Role struct {
 	// AggregationSelectors is set for aggregated ClusterRoles; their effective
 	// rules are the union of all ClusterRoles matching any selector.
 	AggregationSelectors []metav1.LabelSelector `json:"aggregationSelectors,omitempty"`
+	Source               *Source                `json:"source,omitempty"`
 }
 
 // Key uniquely identifies the role within a snapshot.
@@ -84,6 +92,7 @@ type Binding struct {
 	Labels    map[string]string `json:"labels,omitempty"`
 	RoleRef   RoleRef           `json:"roleRef"`
 	Subjects  []SubjectRef      `json:"subjects,omitempty"`
+	Source    *Source           `json:"source,omitempty"`
 }
 
 // Key uniquely identifies the binding within a snapshot.

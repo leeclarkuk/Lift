@@ -4,7 +4,7 @@ Kubernetes RBAC and effective-access analyser: a single Go binary that finds
 risky permissions and answers "who can *effectively* do X?" — including
 impersonation, escalate/bind, and pod-creation → service-account escalation.
 
-> Status: early development (phase 3 of 8: rules and findings).
+> Status: early development (phase 4 of 8: CI outputs and integrations).
 
 ## Build
 
@@ -82,6 +82,69 @@ by EKS, GKE, AKS or OpenShift are skipped unless a rule sets
 With `--baseline`, findings recorded in the baseline are reported but don't
 fail the scan; the summary also counts new and resolved findings. Findings
 are matched by a fingerprint of rule, target and namespace.
+
+### Output formats
+
+`-o` picks what is printed; `--report FORMAT=PATH` (repeatable) also writes
+other formats to files in the same run.
+
+| Format | For |
+|--------|-----|
+| `table` | terminals (default) |
+| `json` | scripts; the full report |
+| `sarif` | GitHub code scanning and other SARIF tools. Each finding points at the manifest line of the role or binding behind it, so alerts show on the pull request's diff |
+| `junit` | CI test reports: a suite per rule, a case per finding. Failing findings are failures; suppressed, baselined and below-threshold ones are skipped |
+| `markdown` (`md`) | pull-request comments and job summaries |
+
+```sh
+lift scan -f ./manifests --fail-on high --report sarif=lift.sarif --report junit=lift-junit.xml
+```
+
+Findings record where their objects are defined (`locations` in JSON):
+the role or binding itself, or, for a subject, the bindings on the access
+paths shown, including the binding that enables an escalation.
+
+## CI
+
+### GitHub Action
+
+```yaml
+jobs:
+  rbac:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write   # only for upload-sarif
+    steps:
+      - uses: actions/checkout@v5
+      - uses: leeclarkuk/Lift@main     # pin a release tag or commit
+        with:
+          path: deploy/                # one path per line
+          fail-on: high
+          baseline: lift-baseline.json # optional
+          upload-sarif: "true"         # optional: code-scanning alerts
+```
+
+The action builds Lift from source with `actions/setup-go`, writes a
+Markdown report to the job summary, saves SARIF to `lift.sarif`, and fails
+the job when `lift scan` exits 2. Inputs: `path`, `fail-on`, `baseline`,
+`config`, `args` (extra flags, one per line), `sarif-file`, `upload-sarif`,
+`job-summary`, `go-version`. Output: `exit-code`.
+
+### pre-commit
+
+```yaml
+repos:
+  - repo: https://github.com/leeclarkuk/Lift
+    rev: main                          # pin a release tag or commit
+    hooks:
+      - id: lift-scan
+        args: [-f, deploy/, --fail-on, high]
+```
+
+The hook runs when YAML or JSON files change and scans the whole directory,
+not only the changed files: a binding and the role it grants are often in
+different files.
 
 ### Configuration: `.lift.yaml`
 

@@ -1,0 +1,271 @@
+{
+  "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
+  "version": "2.1.0",
+  "runs": [
+    {
+      "tool": {
+        "driver": {
+          "name": "Lift",
+          "informationUri": "https://github.com/leeclarkuk/Lift",
+          "version": "v0.0.0-test",
+          "rules": [
+            {
+              "id": "LIFT-001",
+              "name": "Subject is effectively a cluster admin",
+              "shortDescription": {
+                "text": "Subject is effectively a cluster admin"
+              },
+              "fullDescription": {
+                "text": "Full control."
+              },
+              "help": {
+                "text": "Full control.\n\nRemediation: Remove the binding.",
+                "markdown": "Full control.\n\n**Remediation:** Remove the binding."
+              },
+              "defaultConfiguration": {
+                "level": "error"
+              },
+              "properties": {
+                "precision": "high",
+                "security-severity": "9.5",
+                "tags": [
+                  "security",
+                  "kubernetes",
+                  "rbac",
+                  "privilege"
+                ]
+              }
+            },
+            {
+              "id": "LIFT-003",
+              "name": "Subject can read secrets in a namespace",
+              "shortDescription": {
+                "text": "Subject can read secrets in a namespace"
+              },
+              "fullDescription": {
+                "text": "Subject can read secrets in a namespace"
+              },
+              "help": {
+                "text": "Subject can read secrets in a namespace",
+                "markdown": "Subject can read secrets in a namespace"
+              },
+              "defaultConfiguration": {
+                "level": "warning"
+              },
+              "properties": {
+                "precision": "high",
+                "security-severity": "5.5",
+                "tags": [
+                  "security",
+                  "kubernetes",
+                  "rbac",
+                  "secrets"
+                ]
+              }
+            },
+            {
+              "id": "LIFT-035",
+              "name": "Role is not used",
+              "shortDescription": {
+                "text": "Role is not used"
+              },
+              "fullDescription": {
+                "text": "Role is not used"
+              },
+              "help": {
+                "text": "Role is not used",
+                "markdown": "Role is not used"
+              },
+              "defaultConfiguration": {
+                "level": "note"
+              },
+              "properties": {
+                "precision": "high",
+                "security-severity": "0.0",
+                "tags": [
+                  "security",
+                  "kubernetes",
+                  "rbac"
+                ]
+              }
+            },
+            {
+              "id": "LIFT-040",
+              "name": "Unauthenticated users are granted access",
+              "shortDescription": {
+                "text": "Unauthenticated users are granted access"
+              },
+              "fullDescription": {
+                "text": "Unauthenticated users are granted access"
+              },
+              "help": {
+                "text": "Unauthenticated users are granted access",
+                "markdown": "Unauthenticated users are granted access"
+              },
+              "defaultConfiguration": {
+                "level": "error"
+              },
+              "properties": {
+                "precision": "high",
+                "security-severity": "9.5",
+                "tags": [
+                  "security",
+                  "kubernetes",
+                  "rbac"
+                ]
+              }
+            }
+          ]
+        }
+      },
+      "results": [
+        {
+          "ruleId": "LIFT-001",
+          "ruleIndex": 0,
+          "level": "error",
+          "message": {
+            "text": "Subject is effectively a cluster admin: User/dev-user (⇒[create-workload in ci] ServiceAccount/ci/deployer → ClusterRoleBinding/deployer-admin → ClusterRole/cluster-admin)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "manifests/rbac.yaml"
+                },
+                "region": {
+                  "startLine": 10
+                }
+              },
+              "logicalLocations": [
+                {
+                  "name": "RoleBinding/ci/dev-deploys",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "relatedLocations": [
+            {
+              "id": 1,
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "manifests/admin.yaml"
+                },
+                "region": {
+                  "startLine": 3
+                }
+              },
+              "logicalLocations": [
+                {
+                  "name": "ClusterRoleBinding/deployer-admin",
+                  "kind": "resource"
+                }
+              ],
+              "message": {
+                "text": "ClusterRoleBinding/deployer-admin"
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "liftFingerprint/v1": "40843424ab68ed80"
+          },
+          "baselineState": "new",
+          "properties": {
+            "escalated": true,
+            "paths": [
+              "⇒[create-workload in ci] ServiceAccount/ci/deployer → ClusterRoleBinding/deployer-admin → ClusterRole/cluster-admin"
+            ],
+            "scope": "cluster",
+            "severity": "critical",
+            "target": "User/dev-user"
+          }
+        },
+        {
+          "ruleId": "LIFT-003",
+          "ruleIndex": 1,
+          "level": "warning",
+          "message": {
+            "text": "Subject can read secrets in a namespace: User/a|b in namespace dev (RoleBinding/dev/x → Role/dev/<reader>)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "manifests/dev.yaml"
+                },
+                "region": {
+                  "startLine": 1
+                }
+              },
+              "logicalLocations": [
+                {
+                  "name": "RoleBinding/dev/x",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "partialFingerprints": {
+            "liftFingerprint/v1": "67f6bb0e28d8e881"
+          },
+          "baselineState": "unchanged",
+          "properties": {
+            "escalated": false,
+            "paths": [
+              "RoleBinding/dev/x → Role/dev/<reader>"
+            ],
+            "scope": "dev",
+            "severity": "medium",
+            "target": "User/a|b"
+          }
+        },
+        {
+          "ruleId": "LIFT-003",
+          "ruleIndex": 1,
+          "level": "warning",
+          "message": {
+            "text": "Subject can read secrets in a namespace: ServiceAccount/ci/builder in namespace ci"
+          },
+          "partialFingerprints": {
+            "liftFingerprint/v1": "0bdf785464a07bb3"
+          },
+          "baselineState": "new",
+          "suppressions": [
+            {
+              "kind": "external",
+              "status": "accepted",
+              "justification": "build needs it"
+            }
+          ],
+          "properties": {
+            "escalated": false,
+            "scope": "ci",
+            "severity": "medium",
+            "target": "ServiceAccount/ci/builder",
+            "workloads": [
+              "Deployment/ci/build"
+            ]
+          }
+        },
+        {
+          "ruleId": "LIFT-035",
+          "ruleIndex": 2,
+          "level": "note",
+          "message": {
+            "text": "Role is not used: ClusterRole/old"
+          },
+          "partialFingerprints": {
+            "liftFingerprint/v1": "bdb9cc9282488f38"
+          },
+          "baselineState": "new",
+          "properties": {
+            "escalated": false,
+            "scope": "cluster",
+            "severity": "info",
+            "target": "ClusterRole/old"
+          }
+        }
+      ]
+    }
+  ]
+}

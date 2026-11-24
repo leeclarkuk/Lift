@@ -5,6 +5,7 @@ package ingest
 import (
 	"encoding/json"
 	"fmt"
+	"strconv"
 	"strings"
 
 	rbacv1 "k8s.io/api/rbac/v1"
@@ -63,6 +64,52 @@ type Builder struct {
 	origins   map[string]string
 	warnings  []string
 	unnamed   int
+	pos       position
+}
+
+// position tracks where in a file the document being added is, so roles
+// and bindings can record their source line.
+type position struct {
+	file  string   // set only while reading a named file
+	start int      // line number of lines[0]
+	first int      // first content line of the document (not blank or a comment)
+	lines []string // the current document's lines
+	next  int      // in a List: index into lines to search from; -1 otherwise
+}
+
+// source returns where the object called name, in the current document,
+// was defined. A single object is placed at the document's first line;
+// objects in a List at their metadata name line, searched in order.
+func (b *Builder) source(name string) *model.Source {
+	p := &b.pos
+	if p.file == "" {
+		return nil
+	}
+	if p.next >= 0 && name != "" {
+		for i := p.next; i < len(p.lines); i++ {
+			if isNameLine(p.lines[i], name) {
+				p.next = i + 1
+				return &model.Source{File: p.file, Line: p.start + i}
+			}
+		}
+	}
+	return &model.Source{File: p.file, Line: p.first}
+}
+
+// isNameLine matches "name: NAME" in YAML or JSON, quoted or not, or
+// "name": "NAME" anywhere in a line of JSON.
+func isNameLine(line, name string) bool {
+	if q := strconv.Quote(name); strings.Contains(line, `"name": `+q) || strings.Contains(line, `"name":`+q) {
+		return true
+	}
+	s := strings.TrimSpace(line)
+	s = strings.TrimPrefix(s, "- ")
+	s = strings.TrimSpace(strings.TrimSuffix(s, ","))
+	key, val, ok := strings.Cut(s, ":")
+	if !ok || strings.Trim(key, `"' `) != "name" {
+		return false
+	}
+	return strings.Trim(strings.TrimSpace(val), `"'`) == name
 }
 
 // NewBuilder returns an empty Builder.
@@ -99,6 +146,9 @@ func (b *Builder) AddObject(obj map[string]any, origin string) error {
 	}
 	kind, _ := obj["kind"].(string)
 	if items, ok := obj["items"].([]any); ok && (strings.HasSuffix(kind, "List") || (kind == "" && allObjects(items))) {
+		if b.pos.next < 0 {
+			b.pos.next = 0 // locate items by name within the document
+		}
 		for i, it := range items {
 			m, ok := it.(map[string]any)
 			if !ok {
@@ -288,6 +338,7 @@ func (b *Builder) addRole(u *unstructured.Unstructured, origin string) error {
 	if r.Kind == model.KindClusterRole && cr.AggregationRule != nil {
 		r.AggregationSelectors = cr.AggregationRule.ClusterRoleSelectors
 	}
+	r.Source = b.source(u.GetName())
 	b.seen(r.Key(), origin)
 	b.roles[r.Key()] = r
 	return nil
@@ -328,6 +379,7 @@ func (b *Builder) addBinding(u *unstructured.Unstructured, origin string) error 
 		}
 		bd.Subjects = append(bd.Subjects, ref)
 	}
+	bd.Source = b.source(u.GetName())
 	b.seen(bd.Key(), origin)
 	b.bindings[bd.Key()] = bd
 	return nil

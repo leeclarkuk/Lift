@@ -11,7 +11,6 @@ import (
 	"sort"
 	"strings"
 
-	k8syaml "k8s.io/apimachinery/pkg/util/yaml"
 	"sigs.k8s.io/yaml"
 
 	"github.com/leeclarkuk/Lift/internal/model"
@@ -145,7 +144,9 @@ func (b *Builder) addFile(f inputFile) error {
 		return err
 	}
 	defer fh.Close()
+	b.pos.file = f.path
 	err = b.AddReader(fh, f.path)
+	b.pos = position{}
 	if err != nil && f.walked {
 		b.warnf("skipping the rest of %s: not a Kubernetes manifest (%v)", f.path, err)
 		return nil
@@ -157,21 +158,62 @@ func (b *Builder) addFile(f inputFile) error {
 // Documents are split on "---" and each is parsed as YAML, which also
 // accepts JSON and YAML flow mappings such as {kind: List, items: []}.
 func (b *Builder) AddReader(r io.Reader, origin string) error {
-	reader := k8syaml.NewYAMLReader(bufio.NewReader(r))
-	for doc := 1; ; doc++ {
-		raw, err := reader.Read()
-		if err != nil {
-			if errors.Is(err, io.EOF) {
-				return nil
-			}
-			return fmt.Errorf("%s: document %d: %w", origin, doc, err)
-		}
+	doc := 0
+	return splitDocuments(r, func(lines []string, start int) error {
+		doc++
 		var obj map[string]any
-		if err := yaml.Unmarshal(raw, &obj); err != nil {
+		if err := yaml.Unmarshal([]byte(strings.Join(lines, "")), &obj); err != nil {
 			return fmt.Errorf("%s: document %d: %w", origin, doc, err)
 		}
-		if err := b.AddObject(obj, origin); err != nil {
+		b.pos.start, b.pos.first, b.pos.lines, b.pos.next = start, firstContentLine(lines, start), lines, -1
+		return b.AddObject(obj, origin)
+	})
+}
+
+// splitDocuments calls fn with the lines (newlines kept) of each YAML
+// document in r and the 1-based line number of its first line. Documents
+// are separated, as by the Kubernetes YAML reader, by lines that start with
+// "---" followed only by whitespace. Empty documents are skipped.
+func splitDocuments(r io.Reader, fn func(lines []string, start int) error) error {
+	br := bufio.NewReader(r)
+	var lines []string
+	start, n := 1, 0
+	flush := func() error {
+		defer func() { lines = nil }()
+		if len(lines) == 0 {
+			return nil
+		}
+		return fn(lines, start)
+	}
+	for {
+		line, err := br.ReadString('\n')
+		if line != "" {
+			n++
+			if rest, ok := strings.CutPrefix(line, "---"); ok && strings.TrimSpace(rest) == "" {
+				if ferr := flush(); ferr != nil {
+					return ferr
+				}
+				start = n + 1
+			} else {
+				lines = append(lines, line)
+			}
+		}
+		if errors.Is(err, io.EOF) {
+			return flush()
+		}
+		if err != nil {
 			return err
 		}
 	}
+}
+
+// firstContentLine returns the line number of the first line that is not
+// blank or a comment, or start if there is none.
+func firstContentLine(lines []string, start int) int {
+	for i, l := range lines {
+		if t := strings.TrimSpace(l); t != "" && !strings.HasPrefix(t, "#") {
+			return start + i
+		}
+	}
+	return start
 }
