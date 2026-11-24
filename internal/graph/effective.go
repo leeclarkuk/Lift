@@ -328,45 +328,128 @@ func mergeCaps(ms ...capSet) capSet {
 
 var writeVerbs = []string{"create", "update", "patch"}
 
-// derivedGrants applies the bind/escalate rules: a subject that can write
-// bindings and either bind or escalate roles in a scope can grant itself
-// anything in that scope.
-func (g *Graph) derivedGrants(base []Grant) []Grant {
-	const rbac = "rbac.authorization.k8s.io"
-	derive := func(ns string, write, bind, esc, writeRoles capSet, bindRes string) (Grant, bool) {
-		if _, ok := write.allows(ns, ""); !ok {
-			return Grant{}, false
-		}
-		via, ok := bind.allows(ns, "")
-		if !ok {
-			if _, canWriteRoles := writeRoles.allows(ns, ""); canWriteRoles {
-				via, ok = esc.allows(ns, "")
+// namedIn returns the object names caps allow in namespace ns, including
+// cluster-wide grants, sorted, with the path that allows each.
+func (caps capSet) namedIn(ns string) ([]string, map[string]Path) {
+	paths := map[string]Path{}
+	for _, key := range []string{"", ns} {
+		if cs := caps[key]; cs != nil {
+			for n, p := range cs.names {
+				if _, dup := paths[n]; !dup {
+					paths[n] = p
+				}
 			}
 		}
-		if !ok {
-			return Grant{}, false
+		if ns == "" {
+			break
 		}
-		step := Step{Kind: StepDerived, Ref: "full access via " + bindRes, Technique: TechBindEscalate, Namespace: ns, Via: via}
-		return Grant{Rule: allResources, Namespace: ns, Path: Path{step}}, true
 	}
-
-	bindCR := capability(base, []string{"bind"}, rbac, "clusterroles")
-	escCR := capability(base, []string{"escalate"}, rbac, "clusterroles")
-	if gr, ok := derive("",
-		capability(base, writeVerbs, rbac, "clusterrolebindings"),
-		bindCR, escCR, capability(base, writeVerbs, rbac, "clusterroles"),
-		"clusterrolebindings"); ok {
-		return []Grant{gr} // cluster-wide access subsumes every namespace
+	names := make([]string, 0, len(paths))
+	for n := range paths {
+		names = append(names, n)
 	}
+	sort.Strings(names)
+	return names, paths
+}
 
+// canRewriteRole reports whether esc and write together let the subject put
+// arbitrary rules into some role in ns ("" = a ClusterRole): escalate on all
+// roles plus write access, or escalate on a named role it may also write.
+func canRewriteRole(esc, write capSet, ns string) (Path, bool) {
+	if via, ok := esc.allows(ns, ""); ok {
+		if _, ok := write.allows(ns, ""); ok {
+			return via, true
+		}
+	}
+	names, paths := esc.namedIn(ns)
+	for _, n := range names {
+		if _, ok := write.allows(ns, n); ok {
+			return paths[n], true
+		}
+	}
+	return nil, false
+}
+
+// derivedGrants applies the bind/escalate rules. A subject that can write
+// bindings in a scope, and can either bind any role or rewrite a role
+// (escalate + write), can grant itself anything in that scope. One that can
+// bind only named roles gains exactly those roles' rules.
+func (g *Graph) derivedGrants(base []Grant) []Grant {
+	const rbac = "rbac.authorization.k8s.io"
+	verbs := func(v ...string) []string { return v }
+	bindCR := capability(base, verbs("bind"), rbac, "clusterroles")
+	bindR := capability(base, verbs("bind"), rbac, "roles")
+	escCR := capability(base, verbs("escalate"), rbac, "clusterroles")
+	escR := capability(base, verbs("escalate"), rbac, "roles")
+	writeCR := capability(base, writeVerbs, rbac, "clusterroles")
+	writeR := capability(base, writeVerbs, rbac, "roles")
+	writeCRB := capability(base, writeVerbs, rbac, "clusterrolebindings")
 	writeRB := capability(base, writeVerbs, rbac, "rolebindings")
-	bind := mergeCaps(bindCR, capability(base, []string{"bind"}, rbac, "roles"))
-	esc := mergeCaps(escCR, capability(base, []string{"escalate"}, rbac, "roles"))
-	writeRoles := capability(base, writeVerbs, rbac, "roles")
+
+	full := func(ns string, via Path, how string) []Grant {
+		step := Step{Kind: StepDerived, Ref: how, Technique: TechBindEscalate, Namespace: ns, Via: via}
+		out := []Grant{{Rule: allResources, Namespace: ns, Path: Path{step}}}
+		if ns == "" {
+			// Binding cluster-admin cluster-wide grants URLs too.
+			out = append(out, Grant{Rule: allURLs, Path: Path{step}})
+		}
+		return out
+	}
+	// bound returns the rules gained by binding one existing role in ns.
+	bound := func(roleKey, ns string, via Path) []Grant {
+		step := Step{Kind: StepDerived, Ref: roleKey, Technique: TechBindEscalate, Namespace: ns, Via: via}
+		var out []Grant
+		for _, sr := range g.rules[roleKey] {
+			if ns != "" && len(sr.rule.Resources) == 0 {
+				continue // non-resource rules have no effect in a RoleBinding
+			}
+			out = append(out, Grant{Rule: sr.rule, Namespace: ns, Path: Path{step}})
+		}
+		return out
+	}
+
+	// Cluster-wide, through ClusterRoleBindings. ClusterRoles are
+	// cluster-scoped, so only cluster-wide bind/escalate grants count.
 	var out []Grant
+	if _, ok := writeCRB.allows("", ""); ok {
+		if via, ok := bindCR.allows("", ""); ok {
+			return full("", via, "bind any ClusterRole") // subsumes every namespace
+		}
+		if via, ok := canRewriteRole(escCR, writeCR, ""); ok {
+			return full("", via, "rewrite a ClusterRole and bind it")
+		}
+		names, paths := bindCR.namedIn("")
+		for _, n := range names {
+			out = append(out, bound(model.KindClusterRole+"/"+n, "", paths[n])...)
+		}
+	}
+
+	// Per namespace, through RoleBindings. Binding a ClusterRole in a
+	// RoleBinding is authorized in the binding's namespace.
+	bindAny := mergeCaps(bindCR, bindR)
 	for _, ns := range g.namespaces {
-		if gr, ok := derive(ns, writeRB, bind, esc, writeRoles, "rolebindings"); ok {
-			out = append(out, gr)
+		if _, ok := writeRB.allows(ns, ""); !ok {
+			continue
+		}
+		if via, ok := bindAny.allows(ns, ""); ok {
+			out = append(out, full(ns, via, "bind any role")...)
+			continue
+		}
+		if via, ok := canRewriteRole(escCR, writeCR, ""); ok {
+			out = append(out, full(ns, via, "rewrite a ClusterRole and bind it")...)
+			continue
+		}
+		if via, ok := canRewriteRole(escR, writeR, ns); ok {
+			out = append(out, full(ns, via, "rewrite a Role and bind it")...)
+			continue
+		}
+		names, paths := bindCR.namedIn(ns)
+		for _, n := range names {
+			out = append(out, bound(model.KindClusterRole+"/"+n, ns, paths[n])...)
+		}
+		names, paths = bindR.namedIn(ns)
+		for _, n := range names {
+			out = append(out, bound(model.KindRole+"/"+ns+"/"+n, ns, paths[n])...)
 		}
 	}
 	return out
@@ -428,6 +511,9 @@ func (g *Graph) edges(self model.SubjectRef, grants []Grant) []edge {
 	anyName := func(model.SubjectRef) string { return "" }
 
 	// Impersonation. Impersonating a group also needs user impersonation.
+	// A service account's username (system:serviceaccount:NS:NAME) is
+	// authorized against the serviceaccounts resource, not users, so
+	// impersonating users never reaches service accounts.
 	impUsers := capability(grants, []string{"impersonate"}, "", "users")
 	impSAs := capability(grants, []string{"impersonate"}, "", "serviceaccounts")
 	if len(impUsers) > 0 {
@@ -449,10 +535,16 @@ func (g *Graph) edges(self model.SubjectRef, grants []Grant) []edge {
 	forSAs(impSAs, TechImpersonate, byName, nil)
 
 	// Certificate signing: approve a client certificate for system:masters.
+	// Signer permissions accept the exact signer name or "<domain>/*".
 	const certs = "certificates.k8s.io"
 	if _, ok := capability(grants, []string{"create"}, certs, "certificatesigningrequests").allows("", ""); ok {
 		if _, ok := capability(grants, []string{"update", "patch"}, certs, "certificatesigningrequests/approval").allows("", ""); ok {
-			if via, ok := capability(grants, []string{"approve"}, certs, "signers").allows("", "kubernetes.io/kube-apiserver-client"); ok {
+			signers := capability(grants, []string{"approve"}, certs, "signers")
+			via, ok := signers.allows("", "kubernetes.io/kube-apiserver-client")
+			if !ok {
+				via, ok = signers.allows("", "kubernetes.io/*")
+			}
+			if ok {
 				add(model.SubjectRef{Kind: model.SubjectGroup, Name: GroupMasters}, TechCSRApprove, "", via)
 			}
 		}
@@ -472,11 +564,13 @@ func (g *Graph) edges(self model.SubjectRef, grants []Grant) []edge {
 	}
 
 	// Exec/attach into running pods steals their mounted token; so does the
-	// kubelet API via nodes/proxy, on any node.
+	// kubelet API via nodes/proxy, on any node. Exec and attach need create
+	// from Kubernetes 1.31; before that, websocket connections were
+	// authorized with get, so either verb counts.
 	mounted := func(sa model.SubjectRef) bool { return g.mounted[sa] }
 	forSAs(mergeCaps(
-		capability(grants, []string{"create"}, "", "pods/exec"),
-		capability(grants, []string{"create"}, "", "pods/attach"),
+		capability(grants, []string{"create", "get"}, "", "pods/exec"),
+		capability(grants, []string{"create", "get"}, "", "pods/attach"),
 		capability(grants, []string{"update", "patch"}, "", "pods/ephemeralcontainers"),
 	), TechExec, anyName, mounted)
 	if via, ok := capability(grants, []string{"get", "create"}, "", "nodes/proxy").allows("", ""); ok {

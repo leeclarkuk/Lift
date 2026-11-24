@@ -27,20 +27,53 @@ var coreGroups = map[string]string{
 	"validatingwebhookconfigurations": "admissionregistration.k8s.io",
 	"customresourcedefinitions":       "apiextensions.k8s.io",
 	"storageclasses":                  "storage.k8s.io", "csidrivers": "storage.k8s.io",
-	"tokenreviews": "authentication.k8s.io", "subjectaccessreviews": "authorization.k8s.io",
+	"tokenreviews": "authentication.k8s.io", "selfsubjectreviews": "authentication.k8s.io",
+	"subjectaccessreviews": "authorization.k8s.io", "selfsubjectaccessreviews": "authorization.k8s.io",
+	"localsubjectaccessreviews": "authorization.k8s.io", "selfsubjectrulesreviews": "authorization.k8s.io",
 	"poddisruptionbudgets": "policy", "horizontalpodautoscalers": "autoscaling",
 	"leases": "coordination.k8s.io", "priorityclasses": "scheduling.k8s.io",
+	"endpointslices": "discovery.k8s.io", "apiservices": "apiregistration.k8s.io",
+	"volumeattachments": "storage.k8s.io", "csinodes": "storage.k8s.io", "csistoragecapacities": "storage.k8s.io",
+	"runtimeclasses": "node.k8s.io", "ingressclasses": "networking.k8s.io",
+	"validatingadmissionpolicies":       "admissionregistration.k8s.io",
+	"validatingadmissionpolicybindings": "admissionregistration.k8s.io",
+	"mutatingadmissionpolicies":         "admissionregistration.k8s.io",
+	"mutatingadmissionpolicybindings":   "admissionregistration.k8s.io",
+	"flowschemas":                       "flowcontrol.apiserver.k8s.io",
+	"prioritylevelconfigurations":       "flowcontrol.apiserver.k8s.io",
+	"resourceclaims":                    "resource.k8s.io",
+	"resourceclaimtemplates":            "resource.k8s.io",
+	"deviceclasses":                     "resource.k8s.io",
+	"resourceslices":                    "resource.k8s.io",
+}
+
+// coreResources are resources of the core ("") API group, plus the virtual
+// resources used by impersonation. Anything else typed without a group is
+// assumed to be core, with a warning.
+var coreResources = map[string]bool{
+	"pods": true, "services": true, "secrets": true, "configmaps": true, "nodes": true,
+	"namespaces": true, "serviceaccounts": true, "persistentvolumes": true,
+	"persistentvolumeclaims": true, "endpoints": true, "events": true, "limitranges": true,
+	"resourcequotas": true, "replicationcontrollers": true, "podtemplates": true,
+	"bindings": true, "componentstatuses": true,
+	"users": true, "groups": true, "uids": true, "userextras": true,
 }
 
 // parseResource accepts "pods", "pods/exec", "deployments.apps",
 // "deployments.apps/scale" or "*". groupFlag, when set, overrides the group.
-func parseResource(arg, groupFlag string, groupSet bool) (group, resource string) {
+// guessed is true when the group was defaulted to core for a resource Lift
+// does not know.
+func parseResource(arg, groupFlag string, groupSet bool) (group, resource string, guessed bool) {
 	res, sub, hasSub := strings.Cut(arg, "/")
 	res, group, explicit := strings.Cut(res, ".")
-	if !explicit {
-		group = coreGroups[res]
-		if res == "*" {
+	if !explicit && !groupSet {
+		var known bool
+		group, known = coreGroups[res]
+		switch {
+		case res == "*":
 			group = "*"
+		case !known && !coreResources[res]:
+			guessed = true
 		}
 	}
 	if groupSet {
@@ -49,7 +82,7 @@ func parseResource(arg, groupFlag string, groupSet bool) (group, resource string
 	if hasSub {
 		res += "/" + sub
 	}
-	return group, res
+	return group, res, guessed
 }
 
 type requestFlags struct {
@@ -70,7 +103,12 @@ func (f *requestFlags) build(cmd *cobra.Command, verb, resource string) graph.Re
 	if f.url {
 		return graph.Request{Verb: verb, NonResourceURL: resource}
 	}
-	group, res := parseResource(resource, f.group, cmd.Flags().Changed("group"))
+	group, res, guessed := parseResource(resource, f.group, cmd.Flags().Changed("group"))
+	if guessed {
+		base, _, _ := strings.Cut(res, "/")
+		fmt.Fprintf(cmd.ErrOrStderr(),
+			"warning: unknown resource %q; assuming the core API group (use %s.GROUP or --group)\n", base, base)
+	}
 	return graph.Request{Verb: verb, APIGroup: group, Resource: res, Name: f.name, Namespace: f.namespace}
 }
 
@@ -134,9 +172,17 @@ func newWhoCanCommand() *cobra.Command {
 			if directOnly {
 				filtered := answers[:0]
 				for _, a := range answers {
-					if a.Direct {
-						filtered = append(filtered, a)
+					if !a.Direct {
+						continue
 					}
+					direct := a.Grants[:0]
+					for _, gr := range a.Grants {
+						if !gr.Path.Escalated() {
+							direct = append(direct, gr)
+						}
+					}
+					a.Grants = direct
+					filtered = append(filtered, a)
 				}
 				answers = filtered
 			}

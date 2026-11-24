@@ -67,3 +67,123 @@ kind: ClusterRoleBinding
 metadata: {name: csr-bot}
 roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: csr-approver}
 subjects: [{kind: User, name: csr-bot}]
+---
+# Edge cases for the escalation engine.
+#
+# named-binder: write clusterrolebindings + bind only ClusterRole/cluster-admin.
+# cr-escalator: escalate+update clusterroles cluster-wide, write rolebindings in dev.
+# wild-signer:  CSR create/approve with signer resourceName kubernetes.io/*.
+# user-imp:     impersonate any user (no serviceaccounts permission).
+# old-exec:     get pods/exec in prod (pre-1.31 websocket exec).
+# A binding also names system:masters explicitly.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: named-binder}
+rules:
+- apiGroups: ["rbac.authorization.k8s.io"]
+  resources: ["clusterrolebindings"]
+  verbs: ["create"]
+- apiGroups: ["rbac.authorization.k8s.io"]
+  resources: ["clusterroles"]
+  resourceNames: ["cluster-admin"]
+  verbs: ["bind"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: named-binder}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: named-binder}
+subjects: [{kind: User, name: named-binder}]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: cr-escalator}
+rules:
+- apiGroups: ["rbac.authorization.k8s.io"]
+  resources: ["clusterroles"]
+  verbs: ["escalate", "update"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: cr-escalator}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: cr-escalator}
+subjects: [{kind: User, name: cr-escalator}]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: rb-creator}
+rules:
+- apiGroups: ["rbac.authorization.k8s.io"]
+  resources: ["rolebindings"]
+  verbs: ["create"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: cr-escalator-rb, namespace: dev}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: rb-creator}
+subjects: [{kind: User, name: cr-escalator}]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: wild-signer}
+rules:
+- apiGroups: ["certificates.k8s.io"]
+  resources: ["certificatesigningrequests"]
+  verbs: ["create"]
+- apiGroups: ["certificates.k8s.io"]
+  resources: ["certificatesigningrequests/approval"]
+  verbs: ["update"]
+- apiGroups: ["certificates.k8s.io"]
+  resources: ["signers"]
+  resourceNames: ["kubernetes.io/*"]
+  verbs: ["approve"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: wild-signer}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: wild-signer}
+subjects: [{kind: User, name: wild-signer}]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: user-imp}
+rules:
+- apiGroups: [""]
+  resources: ["users"]
+  verbs: ["impersonate"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: user-imp}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: user-imp}
+subjects: [{kind: User, name: user-imp}]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: admin-sa}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: cluster-admin}
+subjects: [{kind: ServiceAccount, name: admin-sa, namespace: kube-system}]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: old-exec, namespace: prod}
+rules:
+- apiGroups: [""]
+  resources: ["pods/exec"]
+  verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: old-exec, namespace: prod}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: old-exec}
+subjects: [{kind: User, name: old-exec}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: api, namespace: prod}
+spec: {template: {spec: {serviceAccountName: api, containers: [{name: c, image: x}]}}}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: break-glass}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: pod-reader}
+subjects: [{kind: Group, name: system:masters}]

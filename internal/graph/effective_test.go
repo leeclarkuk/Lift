@@ -185,6 +185,87 @@ func TestBindEscalateAndCSR(t *testing.T) {
 	if !csr.Can(clusterAdmin) || csr.Reaches[0].Path[0].Technique != TechCSRApprove {
 		t.Errorf("csr-bot should reach system:masters: %+v", csr.Reaches)
 	}
+	// Cluster-wide bind-escalate also yields non-resource URLs.
+	if !g.Effective(subj(t, "user/mallory")).Can(Request{Verb: "get", NonResourceURL: "/metrics"}) {
+		t.Error("binding cluster-admin cluster-wide grants URLs too")
+	}
+}
+
+func reachedBy(e *Effective, subject string) (Reach, bool) {
+	for _, r := range e.Reaches {
+		if r.Subject.String() == subject {
+			return r, true
+		}
+	}
+	return Reach{}, false
+}
+
+func TestEscalationEdgeCases(t *testing.T) {
+	g := build(t, "bind.yaml")
+
+	named := g.Effective(subj(t, "user/named-binder"))
+	gr := named.Covering(clusterAdmin)
+	if len(gr) == 0 {
+		t.Fatal("bind limited to cluster-admin still lets named-binder bind cluster-admin")
+	}
+	if got := gr[0].Path.String(); got != "⇒[bind-escalate] ClusterRole/cluster-admin" {
+		t.Errorf("path = %s", got)
+	}
+	if !named.Can(Request{Verb: "get", NonResourceURL: "/healthz"}) {
+		t.Error("cluster-admin bound cluster-wide includes its URL rule")
+	}
+
+	cr := g.Effective(subj(t, "user/cr-escalator"))
+	if !cr.Can(req("delete", "", "secrets", "dev")) {
+		t.Error("escalate+update clusterroles with create rolebindings in dev → full access in dev")
+	}
+	if cr.Can(req("delete", "", "secrets", "prod")) || cr.Can(clusterAdmin) {
+		t.Error("without clusterrolebinding write, cr-escalator is limited to dev")
+	}
+
+	if _, ok := reachedBy(g.Effective(subj(t, "user/wild-signer")), "Group/system:masters"); !ok {
+		t.Error("signer resourceName kubernetes.io/* covers kube-apiserver-client")
+	}
+
+	// Impersonating users does not cover service accounts: their usernames
+	// are authorized against the serviceaccounts resource. (user-imp may
+	// still reach the SA further along, e.g. through named-binder.)
+	ui := g.Effective(subj(t, "user/user-imp"))
+	if r, ok := reachedBy(ui, "ServiceAccount/kube-system/admin-sa"); ok && len(r.Path) == 1 {
+		t.Errorf("impersonate users must not directly reach service accounts: %s", r.Path)
+	}
+	if _, ok := reachedBy(ui, "User/named-binder"); !ok {
+		t.Error("impersonate users reaches named users")
+	}
+
+	if r, ok := reachedBy(g.Effective(subj(t, "user/old-exec")), "ServiceAccount/prod/api"); !ok || r.Path[0].Technique != TechExec {
+		t.Errorf("get pods/exec allowed exec before 1.31: %+v", r)
+	}
+
+	n := 0
+	for _, id := range g.Identities() {
+		if id.String() == "Group/system:masters" {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Errorf("system:masters listed %d times", n)
+	}
+}
+
+func TestParseSubjectWithSlashes(t *testing.T) {
+	for in, want := range map[string]string{
+		"user/https://accounts.example.com#1234": "User/https://accounts.example.com#1234",
+		"group/oidc:/platform/admins":            "Group/oidc:/platform/admins",
+	} {
+		got, err := ParseSubject(in)
+		if err != nil || got.String() != want {
+			t.Errorf("ParseSubject(%q) = %v, %v; want %s", in, got, err, want)
+		}
+	}
+	if _, err := ParseSubject("sa/ns/name/extra"); err == nil {
+		t.Error("service-account names cannot contain /")
+	}
 }
 
 func TestEffectiveGolden(t *testing.T) {

@@ -17,14 +17,69 @@ func TestParseResource(t *testing.T) {
 		"widgets.example.com":    {"example.com", "widgets"},
 		"*":                      {"*", "*"},
 	}
+	cases["endpointslices"] = [2]string{"discovery.k8s.io", "endpointslices"}
+	cases["users"] = [2]string{"", "users"}
 	for in, want := range cases {
-		g, r := parseResource(in, "", false)
-		if g != want[0] || r != want[1] {
-			t.Errorf("parseResource(%q) = %q,%q want %q,%q", in, g, r, want[0], want[1])
+		g, r, guessed := parseResource(in, "", false)
+		if g != want[0] || r != want[1] || guessed {
+			t.Errorf("parseResource(%q) = %q,%q,%v want %q,%q,false", in, g, r, guessed, want[0], want[1])
 		}
 	}
-	if g, _ := parseResource("deployments", "extensions", true); g != "extensions" {
+	if g, _, _ := parseResource("deployments", "extensions", true); g != "extensions" {
 		t.Errorf("--group should override, got %q", g)
+	}
+	if g, _, guessed := parseResource("widgets", "", false); g != "" || !guessed {
+		t.Errorf("unknown resource should default to core and be flagged, got %q %v", g, guessed)
+	}
+	if _, _, guessed := parseResource("widgets", "example.com", true); guessed {
+		t.Error("--group means the group is not a guess")
+	}
+}
+
+func TestUnknownResourceWarns(t *testing.T) {
+	_, errOut, err := run(t, "who-can", "list", "widgets", "-f", graphFixtures)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(errOut, `unknown resource "widgets"`) {
+		t.Errorf("stderr = %q", errOut)
+	}
+}
+
+func TestDirectOnlyDropsEscalatedGrants(t *testing.T) {
+	// ServiceAccount/ci/deployer holds cluster-admin directly and, by
+	// impersonating prod/web, also the separate rule for this named secret.
+	// Only the direct grant may remain.
+	args := []string{"who-can", "get", "secrets", "--name", "tls-cert", "-n", "prod", "-o", "json", "-f", graphFixtures}
+	all, _, err := run(t, args...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(all, `"act-as"`) {
+		t.Fatalf("fixture should produce an escalated grant without --direct-only:\n%s", all)
+	}
+	out, _, err := run(t, append(args, "--direct-only")...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var res struct {
+		Answers []struct {
+			Grants []struct {
+				Path []struct{ Kind string }
+			}
+		}
+	}
+	if err := json.Unmarshal([]byte(out), &res); err != nil {
+		t.Fatal(err)
+	}
+	for _, a := range res.Answers {
+		for _, gr := range a.Grants {
+			for _, s := range gr.Path {
+				if s.Kind == "act-as" || s.Kind == "derived" {
+					t.Fatalf("--direct-only output contains an escalated grant:\n%s", out)
+				}
+			}
+		}
 	}
 }
 

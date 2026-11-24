@@ -83,7 +83,10 @@ func Build(snap *model.Snapshot) *Graph {
 
 	nsSet := map[string]bool{}
 	users := map[string]model.SubjectRef{}
-	groups := map[string]model.SubjectRef{GroupMasters: {Kind: model.SubjectGroup, Name: GroupMasters}}
+	masters := model.SubjectRef{Kind: model.SubjectGroup, Name: GroupMasters}
+	// Keyed like binding subjects (SubjectRef.String) so a binding that
+	// names system:masters does not add it twice.
+	groups := map[string]model.SubjectRef{masters.String(): masters}
 	saSet := map[string]model.SubjectRef{}
 	addSA := func(ns, name string) {
 		ref := model.SubjectRef{Kind: model.SubjectServiceAccount, Name: name, Namespace: ns}
@@ -269,21 +272,24 @@ func (g *Graph) tokenMounted(w model.Workload) bool {
 }
 
 // ParseSubject parses "User/alice", "Group/devs", "ServiceAccount/ns/name"
-// or the short forms "user/alice", "group/devs", "sa/ns/name".
+// or the short forms "user/alice", "group/devs", "sa/ns/name". User and
+// group names may themselves contain "/" (common for OIDC subjects such as
+// "https://issuer#123"); service-account namespaces and names cannot.
 func ParseSubject(s string) (model.SubjectRef, error) {
-	parts := strings.Split(s, "/")
-	switch strings.ToLower(parts[0]) {
+	kind, rest, _ := strings.Cut(s, "/")
+	switch strings.ToLower(kind) {
 	case "user", "u":
-		if len(parts) == 2 && parts[1] != "" {
-			return model.SubjectRef{Kind: model.SubjectUser, Name: parts[1]}, nil
+		if rest != "" {
+			return model.SubjectRef{Kind: model.SubjectUser, Name: rest}, nil
 		}
 	case "group", "g":
-		if len(parts) == 2 && parts[1] != "" {
-			return model.SubjectRef{Kind: model.SubjectGroup, Name: parts[1]}, nil
+		if rest != "" {
+			return model.SubjectRef{Kind: model.SubjectGroup, Name: rest}, nil
 		}
 	case "serviceaccount", "sa":
-		if len(parts) == 3 && parts[1] != "" && parts[2] != "" {
-			return saRef(parts[1], parts[2]), nil
+		ns, name, ok := strings.Cut(rest, "/")
+		if ok && ns != "" && name != "" && !strings.Contains(name, "/") {
+			return saRef(ns, name), nil
 		}
 	}
 	return model.SubjectRef{}, fmt.Errorf("invalid subject %q: want user/NAME, group/NAME or sa/NAMESPACE/NAME", s)

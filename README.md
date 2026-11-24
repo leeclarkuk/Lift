@@ -49,11 +49,12 @@ Techniques Lift follows (transitively, with cycle protection):
 | `impersonate` | `impersonate` users / groups / serviceaccounts | that identity (any group → `system:masters`) |
 | `token-request` | `create serviceaccounts/token` | that service account |
 | `create-workload` | create pods, or create/update a pod controller | any service account in the namespace |
-| `exec-into-pod` | `create pods/exec`, `pods/attach`, or patch `pods/ephemeralcontainers` | SAs of running pods with mounted tokens |
+| `exec-into-pod` | `create` (or, before Kubernetes 1.31, `get`) on `pods/exec` or `pods/attach`, or patch `pods/ephemeralcontainers` | SAs of running pods with mounted tokens |
 | `node-proxy` | `get`/`create nodes/proxy` | SAs of every running pod |
 | `read-secrets` | `get`/`list`/`watch secrets` | SAs in the namespace (legacy token secrets) |
-| `bind-escalate` | write bindings + `bind` (or `escalate` + write roles) | full access in that scope |
-| `csr-approve` | create + approve `kube-apiserver-client` CSRs | `system:masters` |
+| `bind-escalate` | write bindings + `bind` any role (or `escalate` + write a role) | full access in that scope |
+| `bind-escalate` | write bindings + `bind` on named roles | exactly those roles' rules |
+| `csr-approve` | create + approve `kube-apiserver-client` CSRs (signer name or `kubernetes.io/*`) | `system:masters` |
 
 Also modelled: ClusterRole aggregation (transitive), implicit groups
 (`system:authenticated`, `system:serviceaccounts[:ns]`, anonymous →
