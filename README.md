@@ -4,27 +4,67 @@ Kubernetes RBAC and effective-access analyser: a single Go binary that finds
 risky permissions and answers "who can *effectively* do X?" — including
 impersonation, escalate/bind, and pod-creation → service-account escalation.
 
-> Status: early development (phase 4 of 8: CI outputs and integrations).
+> Status: early development (phase 5 of 8: live clusters, Helm, Kustomize and the kubectl plugin).
 
 ## Build
 
 ```sh
-make build        # → bin/lift
+make build        # → bin/lift and bin/kubectl-lift
 make test
 ```
 
-## Usage (so far)
+## Input
+
+Every command (`scan`, `who-can`, `can`, `explain`, `snapshot`) reads the
+same inputs.
 
 ```sh
-# Inspect what Lift understood from your manifests
-lift snapshot -f ./manifests            # files, directories, or - for stdin
-kubectl get roles,clusterroles,rolebindings,clusterrolebindings -A -o yaml | lift snapshot -f - -o json
+lift scan                                   # the cluster in the current kubeconfig context
+lift scan --context prod --kubeconfig ~/.kube/prod
+lift scan --in-cluster                      # from a pod, with its service account
+
+lift scan -f ./manifests                    # files, directories, or - for stdin
+lift scan --helm ./charts/app --helm-values prod.yaml --helm-namespace apps
+lift scan -k ./overlays/prod                # a kustomization
+lift scan -f ./base --helm ./charts/app     # any mix of files, charts and overlays
+
+lift snapshot --context prod -o json        # what Lift understood from the input
 ```
 
-Input can be any Kubernetes manifests: multi-document YAML, JSON, or `List`
-objects (e.g. `kubectl get -o yaml` output). Lift reads Roles, ClusterRoles
-(including aggregation rules), bindings, ServiceAccounts, Namespaces and
-workloads (Pods, Deployments, StatefulSets, DaemonSets, Jobs, CronJobs, …).
+- **Live clusters.** With no `-f`, `--helm` or `--kustomize`, Lift reads the
+  cluster. It needs `list` on Roles, ClusterRoles, RoleBindings and
+  ClusterRoleBindings. It also lists Namespaces, ServiceAccounts, Pods and
+  workload controllers to link service accounts to what runs as them. If one
+  of those is forbidden, Lift warns and carries on without it. Live flags
+  (`--kubeconfig`, `--context`, `--in-cluster`) can't be mixed with file
+  inputs.
+- **Manifests.** Any Kubernetes manifests: multi-document YAML, JSON, or
+  `List` objects (e.g. `kubectl get -o yaml` output). Lift reads Roles,
+  ClusterRoles (including aggregation rules), bindings, ServiceAccounts,
+  Namespaces and workloads (Pods, Deployments, StatefulSets, DaemonSets, Jobs,
+  CronJobs, …).
+- **Helm and Kustomize.** Lift runs `helm template` and `kustomize build` (or
+  `kubectl kustomize` when `kustomize` isn't installed), so those tools must be
+  on `PATH`. Shelling out keeps Lift small and renders exactly as your own
+  tooling does. Findings point at the chart template or kustomize source file
+  that produced each object. A chart's objects without a namespace go in
+  `--helm-namespace`, as `helm install` would put them; `-f` and `-k` input
+  uses `--default-namespace`.
+- **Built-in roles.** Manifests often bind `cluster-admin`, `admin`, `edit` or
+  `view` without defining them, because every cluster has them. For file
+  input, Lift assumes Kubernetes' standard definitions of those four and warns
+  that it did. A live cluster's own definitions are always used.
+
+## kubectl plugin
+
+`kubectl-lift` is the same tool as a kubectl plugin:
+
+```sh
+kubectl krew install lift          # once it is in krew-index; or put bin/kubectl-lift on PATH
+kubectl lift who-can get secrets -n prod
+kubectl lift explain sa/ci/deployer
+kubectl lift scan --fail-on high
+```
 
 ## Who can *really* do it?
 

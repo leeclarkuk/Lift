@@ -13,7 +13,7 @@ LDFLAGS := -s -w \
 all: lint test build
 
 build:
-	CGO_ENABLED=0 go build -trimpath -ldflags '$(LDFLAGS)' -o bin/$(BINARY) ./cmd/lift
+	CGO_ENABLED=0 go build -trimpath -ldflags '$(LDFLAGS)' -o bin/ ./cmd/lift ./cmd/kubectl-lift
 
 test:
 	go test -race -cover ./...

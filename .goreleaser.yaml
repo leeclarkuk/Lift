@@ -6,17 +6,37 @@ builds:
     binary: lift
     env: [CGO_ENABLED=0]
     flags: [-trimpath]
-    ldflags:
+    ldflags: &ldflags
       - -s -w
       - -X github.com/leeclarkuk/Lift/internal/version.Version={{.Tag}}
       - -X github.com/leeclarkuk/Lift/internal/version.Commit={{.ShortCommit}}
       - -X github.com/leeclarkuk/Lift/internal/version.Date={{.Date}}
     goos: [linux, darwin, windows]
     goarch: [amd64, arm64]
+  # The kubectl plugin: kubectl runs kubectl-lift for "kubectl lift".
+  - id: kubectl-lift
+    main: ./cmd/kubectl-lift
+    binary: kubectl-lift
+    env: [CGO_ENABLED=0]
+    flags: [-trimpath]
+    ldflags: *ldflags
+    goos: [linux, darwin, windows]
+    goarch: [amd64, arm64]
 archives:
-  - formats: [tar.gz]
+  - id: lift
+    ids: [lift]
+    formats: [tar.gz]
     format_overrides:
       - goos: windows
         formats: [zip]
+  # Named as .krew.yaml expects.
+  - id: kubectl-lift
+    ids: [kubectl-lift]
+    name_template: "kubectl-lift_{{ .Tag }}_{{ .Os }}_{{ .Arch }}"
+    formats: [tar.gz]
+    format_overrides:
+      - goos: windows
+        formats: [zip]
+    files: [LICENSE]
 checksum:
   name_template: checksums.txt

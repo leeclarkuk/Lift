@@ -66,6 +66,9 @@ type Builder struct {
 	warnings  []string
 	unnamed   int
 	pos       position
+	// resolve, while adding rendered manifests, names each document's
+	// source file (see addRendered).
+	resolve func(lines []string, obj map[string]any) string
 }
 
 // position tracks where in a file the document being added is, so roles
@@ -77,6 +80,9 @@ type position struct {
 	raw   []byte // the current document
 	items []int  // in a List: each item's line, computed on first use
 	item  int    // index of the List item being added; -1 outside a List
+	// lineless is set for rendered manifests: the file is a template, so
+	// lines in the rendered output do not correspond to it.
+	lineless bool
 }
 
 // source returns where the object being added was defined: a single
@@ -86,6 +92,9 @@ func (b *Builder) source() *model.Source {
 	p := &b.pos
 	if p.file == "" {
 		return nil
+	}
+	if p.lineless {
+		return &model.Source{File: p.file}
 	}
 	if p.item >= 0 {
 		if p.items == nil {

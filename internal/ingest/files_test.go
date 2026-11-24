@@ -588,3 +588,59 @@ metadata: {name: two}
 		t.Errorf("content after --- should be an error naming the line, got %v", err)
 	}
 }
+
+func TestAddDefaultRoles(t *testing.T) {
+	roles := defaultRoles()
+	for _, name := range []string{"cluster-admin", "admin", "edit", "view"} {
+		r, ok := roles[name]
+		if !ok || len(r.Rules) == 0 || r.Labels["kubernetes.io/bootstrapping"] != "rbac-defaults" {
+			t.Errorf("%s: %+v", name, r)
+		}
+		// admin, edit and view take in roles labelled aggregate-to-NAME.
+		aggregates := len(r.AggregationSelectors) == 1 &&
+			r.AggregationSelectors[0].MatchLabels["rbac.authorization.k8s.io/aggregate-to-"+name] == "true"
+		if aggregates != (name != "cluster-admin") {
+			t.Errorf("%s aggregation selectors: %+v", name, r.AggregationSelectors)
+		}
+	}
+	b := NewBuilder(Options{})
+	body := `apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: a}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: cluster-admin}
+subjects: [{kind: User, name: alice}]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: e, namespace: dev}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: edit}
+subjects: [{kind: User, name: bob}]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: edit}
+rules: [{apiGroups: [""], resources: [configmaps], verbs: [get]}]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: o, namespace: dev}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: custom}
+subjects: [{kind: User, name: carol}]
+`
+	if err := b.AddReader(strings.NewReader(body), "t"); err != nil {
+		t.Fatal(err)
+	}
+	b.AddDefaultRoles()
+	s := b.Snapshot()
+	keys := map[string]int{}
+	for _, r := range s.Roles {
+		keys[r.Name] = len(r.Rules)
+	}
+	// cluster-admin is assumed; the input's own edit wins; custom is not a default.
+	if keys["cluster-admin"] != 2 || keys["edit"] != 1 || len(keys) != 2 {
+		t.Errorf("roles = %v", keys)
+	}
+	if len(s.Warnings) != 1 || !strings.Contains(s.Warnings[0], "of ClusterRole cluster-admin, which") {
+		t.Errorf("warnings = %v", s.Warnings)
+	}
+}

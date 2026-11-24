@@ -3,8 +3,11 @@
 package cli
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"io"
+	"strings"
 
 	"github.com/spf13/cobra"
 
@@ -19,20 +22,39 @@ const (
 )
 
 // NewRootCommand returns the root command. name is the program name shown
-// in help ("lift" or "kubectl lift").
+// in help: "lift", or "kubectl lift" for the kubectl plugin.
 func NewRootCommand(name string, out, errOut io.Writer) *cobra.Command {
 	root := &cobra.Command{
-		Use:           name,
-		Short:         "Kubernetes RBAC and effective-access analyser",
-		Long:          "Lift analyses Kubernetes RBAC to find risky permissions and who can effectively do what.",
+		Use:   strings.ReplaceAll(name, " ", "-"),
+		Short: "Kubernetes RBAC and effective-access analyser",
+		Long: "Lift analyses Kubernetes RBAC to find risky permissions and who can effectively do what.\n\n" +
+			"Input is manifest files (-f), Helm charts (--helm), kustomizations (--kustomize),\n" +
+			"or, when none is given, the cluster of the current kubeconfig context.",
 		SilenceUsage:  true,
 		SilenceErrors: true,
+		Annotations:   map[string]string{cobra.CommandDisplayNameAnnotation: name},
 	}
 	root.SetOut(out)
 	root.SetErr(errOut)
 	root.AddCommand(newVersionCommand(), newSnapshotCommand(), newWhoCanCommand(), newCanCommand(), newExplainCommand(),
 		newScanCommand(), newRulesCommand())
 	return root
+}
+
+// Main runs the command line and returns the process exit code.
+func Main(name string, args []string, out, errOut io.Writer) int {
+	root := NewRootCommand(name, out, errOut)
+	root.SetArgs(args)
+	if err := root.ExecuteContext(context.Background()); err != nil {
+		var exit *ExitCodeError
+		if errors.As(err, &exit) {
+			fmt.Fprintln(errOut, exit.Msg)
+			return exit.Code
+		}
+		fmt.Fprintln(errOut, "error:", err)
+		return ExitError
+	}
+	return ExitOK
 }
 
 func newVersionCommand() *cobra.Command {

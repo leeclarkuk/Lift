@@ -176,7 +176,7 @@ func newScanCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			snap, err := src.load()
+			snap, err := src.load(cmd.Context())
 			if err != nil {
 				return err
 			}
