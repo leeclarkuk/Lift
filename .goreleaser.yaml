@@ -1,0 +1,22 @@
+version: 2
+project_name: lift
+builds:
+  - id: lift
+    main: ./cmd/lift
+    binary: lift
+    env: [CGO_ENABLED=0]
+    flags: [-trimpath]
+    ldflags:
+      - -s -w
+      - -X github.com/leeclarkuk/Lift/internal/version.Version={{.Version}}
+      - -X github.com/leeclarkuk/Lift/internal/version.Commit={{.ShortCommit}}
+      - -X github.com/leeclarkuk/Lift/internal/version.Date={{.Date}}
+    goos: [linux, darwin, windows]
+    goarch: [amd64, arm64]
+archives:
+  - formats: [tar.gz]
+    format_overrides:
+      - goos: windows
+        formats: [zip]
+checksum:
+  name_template: checksums.txt

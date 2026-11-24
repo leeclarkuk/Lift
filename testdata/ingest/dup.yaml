@@ -1,0 +1,11 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: x
+  namespace: a
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: x
+  namespace: a

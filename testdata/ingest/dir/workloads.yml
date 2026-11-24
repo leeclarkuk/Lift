@@ -1,0 +1,42 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web
+  namespace: prod
+spec:
+  template:
+    spec:
+      serviceAccountName: web-sa
+      containers: [{name: web, image: nginx}]
+---
+apiVersion: apps/v1
+kind: ReplicaSet
+metadata:
+  name: web-abc
+  namespace: prod
+  ownerReferences: [{apiVersion: apps/v1, kind: Deployment, name: web, uid: x, controller: true}]
+spec:
+  template:
+    spec:
+      serviceAccountName: web-sa
+      containers: [{name: web, image: nginx}]
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: web-abc-1
+  namespace: prod
+  ownerReferences: [{apiVersion: apps/v1, kind: ReplicaSet, name: web-abc, uid: y, controller: true}]
+spec:
+  serviceAccountName: web-sa
+  containers: [{name: web, image: nginx}]
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: orphan
+  namespace: prod
+  ownerReferences: [{apiVersion: argoproj.io/v1alpha1, kind: Rollout, name: gone, uid: z, controller: true}]
+spec:
+  automountServiceAccountToken: false
+  containers: [{name: c, image: busybox}]
