@@ -1,5 +1,9 @@
 version: 2
 project_name: lift
+before:
+  hooks:
+    # The dashboard UI, embedded by internal/server/ui. Needs Node.js.
+    - make ui
 builds:
   - id: lift
     main: ./cmd/lift

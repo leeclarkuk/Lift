@@ -93,6 +93,28 @@ func TestTransitiveAggregation(t *testing.T) {
 	}
 }
 
+// Subjects that appear nowhere in the input are answered but not cached,
+// so asking about many made-up names does not grow memory.
+func TestUnknownSubjectsAreNotCached(t *testing.T) {
+	g := build(t, "podcreate.yaml")
+	g.Effective(subj(t, "user/dev-user"))
+	cached := len(g.effective)
+	for i := range 50 {
+		g.Effective(model.SubjectRef{Kind: "User", Name: "made-up-" + strings.Repeat("x", i+1)})
+	}
+	if len(g.effective) != cached {
+		t.Errorf("effective cache grew from %d to %d entries", cached, len(g.effective))
+	}
+	for k := range g.identity {
+		if !g.known[k] {
+			t.Errorf("identity cache holds unknown %s", k)
+		}
+	}
+	if e := g.Effective(model.SubjectRef{Kind: "User", Name: "made-up-x"}); e == nil {
+		t.Error("unknown subjects still get an answer")
+	}
+}
+
 func TestPodCreateEscalation(t *testing.T) {
 	g := build(t, "podcreate.yaml")
 	e := g.Effective(subj(t, "user/dev-user"))
