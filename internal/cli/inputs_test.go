@@ -80,6 +80,36 @@ func TestHelmInput(t *testing.T) {
 	}
 }
 
+// The release namespace applies to the chart's objects only, not to files
+// read alongside it.
+func TestHelmNamespaceOnlyForChart(t *testing.T) {
+	fakeOnPath(t, "helm", adminBinding)
+	file := filepath.Join(t.TempDir(), "rbac.yaml")
+	other := `apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: file-admin}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: cluster-admin}
+subjects: [{kind: ServiceAccount, name: tool}]
+`
+	if err := os.WriteFile(file, []byte(other), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out, _, err := run(t, "who-can", "*", "*", "-f", file, "--helm", "./chart", "--helm-namespace", "apps")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "ServiceAccount/apps/app") || !strings.Contains(out, "ServiceAccount/default/tool") {
+		t.Errorf("namespaces of chart and file subjects:\n%s", out)
+	}
+}
+
+func TestHelmFlagsNeedHelm(t *testing.T) {
+	_, _, err := run(t, "scan", "--helm-values", "prod.yaml")
+	if err == nil || !strings.Contains(err.Error(), "need --helm") {
+		t.Errorf("err = %v, want a --helm error rather than a live scan", err)
+	}
+}
+
 func TestKustomizeInput(t *testing.T) {
 	fakeOnPath(t, "kustomize", adminBinding)
 	out, _, err := run(t, "scan", "-k", "overlays/prod", "--fail-on", "critical", "--default-namespace", "web")

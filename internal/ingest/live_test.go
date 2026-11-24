@@ -70,6 +70,36 @@ func TestAddLive(t *testing.T) {
 	}
 }
 
+// A list whose continue token expires is read again from the start, and
+// nothing from the abandoned attempt is kept.
+func TestAddLiveRestartsExpiredList(t *testing.T) {
+	c := fakeCluster(liveFixture()...)
+	calls := 0
+	c.PrependReactor("list", "rolebindings", func(k8stesting.Action) (bool, runtime.Object, error) {
+		calls++
+		if calls == 1 {
+			return true, nil, apierrors.NewResourceExpired("continue token expired")
+		}
+		return false, nil, nil
+	})
+	b := NewBuilder(Options{})
+	if err := b.AddLive(context.Background(), c, "c"); err != nil {
+		t.Fatal(err)
+	}
+	if s := b.Snapshot(); calls != 2 || len(s.Bindings) != 1 {
+		t.Errorf("calls = %d, bindings = %d", calls, len(s.Bindings))
+	}
+
+	// One that keeps expiring gives up.
+	c = fakeCluster(liveFixture()...)
+	c.PrependReactor("list", "pods", func(k8stesting.Action) (bool, runtime.Object, error) {
+		return true, nil, apierrors.NewResourceExpired("continue token expired")
+	})
+	if err := NewBuilder(Options{}).AddLive(context.Background(), c, "c"); err == nil {
+		t.Error("want an error once restarts run out")
+	}
+}
+
 func TestAddLiveForbidden(t *testing.T) {
 	// Forbidden pods: a warning, and the rest is still read.
 	c := fakeCluster(liveFixture()...)

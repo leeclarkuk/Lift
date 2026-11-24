@@ -96,7 +96,7 @@ const pageSize = 500
 // continues without them.
 func (b *Builder) AddLive(ctx context.Context, client dynamic.Interface, cluster string) error {
 	for _, r := range LiveResources {
-		n, err := b.addLiveResource(ctx, client, r, cluster)
+		err := b.addLiveResource(ctx, client, r, cluster)
 		if err == nil {
 			continue
 		}
@@ -107,7 +107,7 @@ func (b *Builder) AddLive(ctx context.Context, client dynamic.Interface, cluster
 		case r.required:
 			return fmt.Errorf("%s: listing %s: %w", cluster, r.gvr.Resource, err)
 		case forbidden:
-			b.warnf("%s: not allowed to list %s; results ignore them (read %d before the error)", cluster, r.gvr.Resource, n)
+			b.warnf("%s: not allowed to list %s; results ignore them", cluster, r.gvr.Resource)
 		case missing:
 			b.warnf("%s: %s are not served by this cluster; skipped", cluster, r.gvr.GroupResource())
 		default:
@@ -117,31 +117,49 @@ func (b *Builder) AddLive(ctx context.Context, client dynamic.Interface, cluster
 	return nil
 }
 
-func (b *Builder) addLiveResource(ctx context.Context, client dynamic.Interface, r liveResource, cluster string) (int, error) {
-	n := 0
+// listRestarts bounds how often a list whose continue token expired is
+// started again.
+const listRestarts = 3
+
+func (b *Builder) addLiveResource(ctx context.Context, client dynamic.Interface, r liveResource, cluster string) error {
+	items, err := listAll(ctx, client, r.gvr)
+	for try := 1; apierrors.IsResourceExpired(err) && try < listRestarts; try++ {
+		// The pages read so far may be from an older version; start again.
+		items, err = listAll(ctx, client, r.gvr)
+	}
+	if err != nil {
+		return err
+	}
+	for i := range items {
+		obj := &items[i]
+		// List items may come without type information.
+		if obj.GetKind() == "" {
+			obj.SetKind(r.kind)
+		}
+		if obj.GetAPIVersion() == "" {
+			obj.SetAPIVersion(r.gvr.GroupVersion().String())
+		}
+		unstructured.RemoveNestedField(obj.Object, "metadata", "managedFields")
+		if err := b.AddObject(obj.Object, cluster); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// listAll reads every page of a list. Nothing is returned on an error, so
+// a partly read kind is never mistaken for a complete one.
+func listAll(ctx context.Context, client dynamic.Interface, gvr schema.GroupVersionResource) ([]unstructured.Unstructured, error) {
+	var items []unstructured.Unstructured
 	opts := metav1.ListOptions{Limit: pageSize}
 	for {
-		list, err := client.Resource(r.gvr).List(ctx, opts)
+		list, err := client.Resource(gvr).List(ctx, opts)
 		if err != nil {
-			return n, err
+			return nil, err
 		}
-		for i := range list.Items {
-			obj := &list.Items[i]
-			// List items may come without type information.
-			if obj.GetKind() == "" {
-				obj.SetKind(r.kind)
-			}
-			if obj.GetAPIVersion() == "" {
-				obj.SetAPIVersion(r.gvr.GroupVersion().String())
-			}
-			unstructured.RemoveNestedField(obj.Object, "metadata", "managedFields")
-			if err := b.AddObject(obj.Object, cluster); err != nil {
-				return n, err
-			}
-			n++
-		}
+		items = append(items, list.Items...)
 		if opts.Continue = list.GetContinue(); opts.Continue == "" {
-			return n, nil
+			return items, nil
 		}
 	}
 }

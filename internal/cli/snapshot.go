@@ -43,7 +43,7 @@ func (f *sourceFlags) register(cmd *cobra.Command) {
 	fl.StringVar(&f.live.Context, "context", "", "kubeconfig context to read (default: the current context)")
 	fl.BoolVar(&f.live.InCluster, "in-cluster", false, "read the cluster this pod runs in, with its service account")
 	fl.StringVar(&f.defaultNamespace, "default-namespace", "default",
-		"namespace assumed for namespaced objects that have none (default: --helm-namespace with --helm)")
+		"namespace assumed for namespaced objects in -f and -k input that have none (--helm charts use --helm-namespace)")
 	fl.StringVar(&f.cluster, "cluster", "",
 		"label for this snapshot in output (default: the inputs, or the context name)")
 }
@@ -57,16 +57,24 @@ func (f *sourceFlags) load(ctx context.Context) (*model.Snapshot, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	liveFlags := f.cmd != nil && (f.cmd.Flags().Changed("kubeconfig") || f.cmd.Flags().Changed("context") || f.live.InCluster)
+	changed := func(names ...string) bool {
+		for _, n := range names {
+			if f.cmd != nil && f.cmd.Flags().Changed(n) {
+				return true
+			}
+		}
+		return false
+	}
+	if len(f.charts) == 0 && changed("helm-values", "helm-set", "helm-release", "helm-namespace") {
+		return nil, fmt.Errorf("--helm-values, --helm-set, --helm-release and --helm-namespace need --helm")
+	}
+	liveFlags := changed("kubeconfig", "context") || f.live.InCluster
 	opts := ingest.Options{DefaultNamespace: f.defaultNamespace, Cluster: f.cluster}
 	if !f.fromFiles() {
 		return ingest.LoadLive(ctx, f.live, opts)
 	}
 	if liveFlags {
 		return nil, fmt.Errorf("read either a live cluster (--kubeconfig, --context, --in-cluster) or files (-f, --helm, --kustomize), not both")
-	}
-	if len(f.charts) > 0 && f.cmd != nil && !f.cmd.Flags().Changed("default-namespace") {
-		opts.DefaultNamespace = f.helm.Namespace
 	}
 	if opts.Cluster == "" {
 		var names []string

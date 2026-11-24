@@ -95,6 +95,11 @@ func TestAddHelmErrors(t *testing.T) {
 	if err := NewBuilder(Options{}).AddHelm(context.Background(), HelmOptions{Chart: "x", Binary: bin}); err == nil || !strings.Contains(err.Error(), "chart not found") {
 		t.Errorf("stderr should be in the error: %v", err)
 	}
+	// --set values may be secrets: they stay out of the error.
+	err := NewBuilder(Options{}).AddHelm(context.Background(), HelmOptions{Chart: "x", Binary: bin, Set: []string{"db.password=hunter2"}})
+	if err == nil || strings.Contains(err.Error(), "hunter2") || !strings.Contains(err.Error(), "--set …") {
+		t.Errorf("err = %v", err)
+	}
 }
 
 func TestAddKustomize(t *testing.T) {

@@ -1,5 +1,7 @@
 # Kubernetes' built-in user-facing ClusterRoles, flattened from the API
-# server's bootstrap policy (admin, edit and view are aggregated there).
+# server's bootstrap policy. admin, edit and view keep their aggregation
+# rules too, so ClusterRoles in the input labelled aggregate-to-* add to
+# them as they would in a cluster.
 # Lift assumes these when manifests bind one without defining it, since
 # every cluster has them. Rules that only read harmless status are kept so
 # who-can answers match a real cluster.
@@ -17,6 +19,8 @@ kind: ClusterRole
 metadata:
   name: view
   labels: {kubernetes.io/bootstrapping: rbac-defaults}
+aggregationRule:
+  clusterRoleSelectors: [{matchLabels: {rbac.authorization.k8s.io/aggregate-to-view: "true"}}]
 rules:
 - apiGroups: [""]
   resources: [configmaps, endpoints, persistentvolumeclaims, persistentvolumeclaims/status, pods, replicationcontrollers,
@@ -52,6 +56,8 @@ kind: ClusterRole
 metadata:
   name: edit
   labels: {kubernetes.io/bootstrapping: rbac-defaults}
+aggregationRule:
+  clusterRoleSelectors: [{matchLabels: {rbac.authorization.k8s.io/aggregate-to-edit: "true"}}]
 rules:
 - apiGroups: [""]
   resources: [pods/attach, pods/exec, pods/portforward, pods/proxy, secrets, services/proxy]
@@ -125,6 +131,8 @@ kind: ClusterRole
 metadata:
   name: admin
   labels: {kubernetes.io/bootstrapping: rbac-defaults}
+aggregationRule:
+  clusterRoleSelectors: [{matchLabels: {rbac.authorization.k8s.io/aggregate-to-admin: "true"}}]
 rules:
 - apiGroups: [rbac.authorization.k8s.io]
   resources: [rolebindings, roles]

@@ -596,6 +596,12 @@ func TestAddDefaultRoles(t *testing.T) {
 		if !ok || len(r.Rules) == 0 || r.Labels["kubernetes.io/bootstrapping"] != "rbac-defaults" {
 			t.Errorf("%s: %+v", name, r)
 		}
+		// admin, edit and view take in roles labelled aggregate-to-NAME.
+		aggregates := len(r.AggregationSelectors) == 1 &&
+			r.AggregationSelectors[0].MatchLabels["rbac.authorization.k8s.io/aggregate-to-"+name] == "true"
+		if aggregates != (name != "cluster-admin") {
+			t.Errorf("%s aggregation selectors: %+v", name, r.AggregationSelectors)
+		}
 	}
 	b := NewBuilder(Options{})
 	body := `apiVersion: rbac.authorization.k8s.io/v1

@@ -47,8 +47,9 @@ lift snapshot --context prod -o json        # what Lift understood from the inpu
   `kubectl kustomize` when `kustomize` isn't installed), so those tools must be
   on `PATH`. Shelling out keeps Lift small and renders exactly as your own
   tooling does. Findings point at the chart template or kustomize source file
-  that produced each object. With `--helm`, objects without a namespace go in
-  `--helm-namespace` unless `--default-namespace` is set.
+  that produced each object. A chart's objects without a namespace go in
+  `--helm-namespace`, as `helm install` would put them; `-f` and `-k` input
+  uses `--default-namespace`.
 - **Built-in roles.** Manifests often bind `cluster-admin`, `admin`, `edit` or
   `view` without defining them, because every cluster has them. For file
   input, Lift assumes Kubernetes' standard definitions of those four and warns

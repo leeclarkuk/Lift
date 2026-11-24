@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"unicode/utf8"
 
 	"sigs.k8s.io/yaml"
 )
@@ -45,27 +46,48 @@ func run(ctx context.Context, name string, args ...string) ([]byte, error) {
 	cmd := exec.CommandContext(ctx, name, args...)
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	if err := cmd.Run(); err != nil {
+		shown := filepath.Base(name) + " " + strings.Join(redactSets(args), " ")
 		msg := strings.TrimSpace(stderr.String())
 		if len(msg) > 2000 {
-			msg = "…" + msg[len(msg)-2000:]
+			cut := len(msg) - 2000
+			for cut < len(msg) && !utf8.RuneStart(msg[cut]) {
+				cut++
+			}
+			msg = "…" + msg[cut:]
 		}
 		if msg != "" {
-			return nil, fmt.Errorf("%s %s: %w: %s", filepath.Base(name), strings.Join(args, " "), err, msg)
+			return nil, fmt.Errorf("%s: %w: %s", shown, err, msg)
 		}
-		return nil, fmt.Errorf("%s %s: %w", filepath.Base(name), strings.Join(args, " "), err)
+		return nil, fmt.Errorf("%s: %w", shown, err)
 	}
 	return stdout.Bytes(), nil
 }
 
+// redactSets hides --set values, which often hold secrets, from error
+// messages.
+func redactSets(args []string) []string {
+	out := append([]string(nil), args...)
+	for i := 1; i < len(out); i++ {
+		if out[i-1] == "--set" {
+			out[i] = "…"
+		}
+	}
+	return out
+}
+
+func (o HelmOptions) namespace() string {
+	if o.Namespace == "" {
+		return "default"
+	}
+	return o.Namespace
+}
+
 func (o HelmOptions) args() []string {
-	release, ns := o.Release, o.Namespace
+	release := o.Release
 	if release == "" {
 		release = "lift"
 	}
-	if ns == "" {
-		ns = "default"
-	}
-	args := []string{"template", release, o.Chart, "--namespace", ns}
+	args := []string{"template", release, o.Chart, "--namespace", o.namespace()}
 	for _, v := range o.Values {
 		args = append(args, "--values", v)
 	}
@@ -94,6 +116,11 @@ func (b *Builder) AddHelm(ctx context.Context, o HelmOptions) error {
 	if info, err := os.Stat(o.Chart); err == nil && info.IsDir() {
 		resolve = func(lines []string, _ map[string]any) string { return helmSource(o.Chart, lines) }
 	}
+	// Objects with no namespace go in the release namespace, as helm
+	// install would put them; other inputs keep the builder's default.
+	saved := b.opts.DefaultNamespace
+	b.opts.DefaultNamespace = o.namespace()
+	defer func() { b.opts.DefaultNamespace = saved }()
 	return b.addRendered(bytes.NewReader(out), "helm:"+o.Chart, resolve)
 }
 
