@@ -41,7 +41,23 @@ type Watcher struct {
 
 	mu        sync.Mutex
 	lastEvent time.Time
+	// failing holds, by resource, the watches that have been failing.
+	failing map[string]failure
+	now     func() time.Time
 }
+
+// failure is a run of watch errors for one resource.
+type failure struct{ since, last time.Time }
+
+const (
+	// staleAfter is how long a watch must keep failing before its cache
+	// counts as out of date. Shorter runs of errors, such as a watch that
+	// expires and is listed again, are normal.
+	staleAfter = time.Minute
+	// recoveredAfter is how long without errors counts as recovered: the
+	// informer retries at least this often while it fails.
+	recoveredAfter = 2 * time.Minute
+)
 
 type watched struct {
 	r   ingest.LiveResource
@@ -54,7 +70,8 @@ func New(client dynamic.Interface, cluster string, log *slog.Logger) *Watcher {
 	if log == nil {
 		log = slog.New(slog.DiscardHandler)
 	}
-	return &Watcher{client: client, cluster: cluster, log: log, changed: make(chan struct{}, 1)}
+	return &Watcher{client: client, cluster: cluster, log: log, changed: make(chan struct{}, 1),
+		failing: map[string]failure{}, now: time.Now}
 }
 
 // Start checks which kinds Lift may read, starts an informer for each and
@@ -90,6 +107,7 @@ func (w *Watcher) Start(ctx context.Context) error {
 				return
 			}
 			w.log.Warn("watch dropped; retrying", "resource", res, "error", err)
+			w.watchFailed(res)
 			if w.OnWatchError != nil {
 				w.OnWatchError(res, err)
 			}
@@ -129,7 +147,8 @@ func transform(r ingest.LiveResource) cache.TransformFunc {
 func (w *Watcher) handler(r ingest.LiveResource) cache.ResourceEventHandler {
 	notify := func() {
 		w.mu.Lock()
-		w.lastEvent = time.Now()
+		w.lastEvent = w.now()
+		delete(w.failing, r.GVR.Resource) // an event shows the watch works
 		w.mu.Unlock()
 		if w.OnEvent != nil {
 			w.OnEvent(r.GVR.Resource)
@@ -186,13 +205,59 @@ func (w *Watcher) LastEvent() time.Time {
 	return w.lastEvent
 }
 
-// Snapshot builds a snapshot from the cached objects.
+func (w *Watcher) watchFailed(resource string) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	now := w.now()
+	f, ok := w.failing[resource]
+	if !ok || now.Sub(f.last) > recoveredAfter {
+		f.since = now
+	}
+	f.last = now
+	w.failing[resource] = f
+}
+
+// stale returns how long the watch of resource has been failing, if it has
+// for staleAfter or more.
+func (w *Watcher) stale(resource string) (time.Duration, bool) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	f, ok := w.failing[resource]
+	if !ok {
+		return 0, false
+	}
+	now := w.now()
+	if now.Sub(f.last) > recoveredAfter {
+		delete(w.failing, resource)
+		return 0, false
+	}
+	d := now.Sub(f.since)
+	return d, d >= staleAfter
+}
+
+// Snapshot builds a snapshot from the cached objects. A kind whose watch
+// has kept failing is out of date: the snapshot warns of it, or, for the
+// RBAC kinds, which every finding depends on, fails.
 func (w *Watcher) Snapshot(opts ingest.Options) (*model.Snapshot, error) {
 	if w.informers == nil {
 		return nil, errors.New("watch: not started")
 	}
 	if opts.Cluster == "" {
 		opts.Cluster = w.cluster
+	}
+	var staleWarnings []string
+	for _, x := range w.informers {
+		res := x.r.GVR.Resource
+		d, ok := w.stale(res)
+		if !ok {
+			continue
+		}
+		if x.r.Required {
+			return nil, fmt.Errorf("watch: cannot follow %s in %s for %s; the copy Lift has may be out of date",
+				res, w.cluster, d.Round(time.Second))
+		}
+		staleWarnings = append(staleWarnings, fmt.Sprintf("%s: cannot follow %s for %s; they may be out of date",
+			w.cluster, res, d.Round(time.Second)))
 	}
 	b := ingest.NewBuilder(opts)
 	for _, x := range w.informers {
@@ -207,7 +272,7 @@ func (w *Watcher) Snapshot(opts ingest.Options) (*model.Snapshot, error) {
 			}
 		}
 	}
-	for _, warning := range w.warnings {
+	for _, warning := range append(append([]string(nil), w.warnings...), staleWarnings...) {
 		b.Warn(warning)
 	}
 	return b.Snapshot(), nil

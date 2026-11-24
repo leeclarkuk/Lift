@@ -57,7 +57,7 @@ func pod(phase string) *unstructured.Unstructured {
 	})
 }
 
-func started(t *testing.T, c *dynamicfake.FakeDynamicClient) (*Watcher, context.CancelFunc) {
+func started(t *testing.T, c *dynamicfake.FakeDynamicClient) *Watcher {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
@@ -65,7 +65,7 @@ func started(t *testing.T, c *dynamicfake.FakeDynamicClient) (*Watcher, context.
 	if err := w.Start(ctx); err != nil {
 		t.Fatal(err)
 	}
-	return w, cancel
+	return w
 }
 
 func waitChange(t *testing.T, w *Watcher) {
@@ -148,7 +148,7 @@ func TestWatcherSkipsForbiddenKinds(t *testing.T) {
 	c.PrependReactor("list", "pods", func(k8stesting.Action) (bool, runtime.Object, error) {
 		return true, nil, apierrors.NewForbidden(podGVR.GroupResource(), "", nil)
 	})
-	w, _ := started(t, c)
+	w := started(t, c)
 	snap, err := w.Snapshot(ingest.Options{})
 	if err != nil {
 		t.Fatal(err)
@@ -163,6 +163,47 @@ func TestWatcherSkipsForbiddenKinds(t *testing.T) {
 	})
 	if err := New(c, "test", nil).Start(context.Background()); err == nil || !strings.Contains(err.Error(), "rolebindings") {
 		t.Errorf("forbidden RBAC kinds should stop the watch: %v", err)
+	}
+}
+
+func TestWatcherReportsFailingWatches(t *testing.T) {
+	w := started(t, fakeCluster(binding("b", "alice"), pod("Running")))
+	clock := time.Now()
+	w.mu.Lock()
+	w.now = func() time.Time { return clock }
+	w.mu.Unlock()
+	tick := func(d time.Duration) {
+		w.mu.Lock()
+		clock = clock.Add(d)
+		w.mu.Unlock()
+	}
+
+	// A short run of errors is normal.
+	w.watchFailed("pods")
+	tick(30 * time.Second)
+	w.watchFailed("pods")
+	if snap, err := w.Snapshot(ingest.Options{}); err != nil || len(snap.Warnings) != 0 {
+		t.Fatalf("after 30s: %v %v", snap.Warnings, err)
+	}
+	// Failing for a minute or more: pods may be out of date.
+	tick(40 * time.Second)
+	w.watchFailed("pods")
+	snap, err := w.Snapshot(ingest.Options{})
+	if err != nil || !strings.Contains(strings.Join(snap.Warnings, "\n"), "cannot follow pods for 1m10s") {
+		t.Fatalf("a failing pod watch should warn: %v %v", snap.Warnings, err)
+	}
+	// Quiet since: recovered.
+	tick(3 * time.Minute)
+	if snap, err := w.Snapshot(ingest.Options{}); err != nil || len(snap.Warnings) != 0 {
+		t.Errorf("after recovering: %v %v", snap.Warnings, err)
+	}
+
+	// The RBAC kinds are required: their snapshot fails.
+	w.watchFailed("rolebindings")
+	tick(time.Minute)
+	w.watchFailed("rolebindings")
+	if _, err := w.Snapshot(ingest.Options{}); err == nil || !strings.Contains(err.Error(), "rolebindings") {
+		t.Errorf("a failing rolebinding watch should fail the snapshot: %v", err)
 	}
 }
 

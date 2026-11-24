@@ -17,6 +17,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -46,21 +47,23 @@ type Notifier interface {
 // ---- dispatcher ---------------------------------------------------------------
 
 // Dispatcher filters events and delivers them to every notifier, in the
-// background and in order, retrying failures a few times.
+// background and in order, retrying failures a few times. No change is
+// dropped: events that arrive while one is being delivered are merged into
+// one, and an event that could not be delivered is merged into the next.
 type Dispatcher struct {
 	notifiers []Notifier
 	min       findings.Severity
 	log       *slog.Logger
-	queue     chan Event
+	wake      chan struct{}
 	// Result, when set, is called after each delivery with its outcome.
 	Result func(notifier string, err error)
 	// retryWait is the wait before the second attempt; it doubles after.
 	retryWait time.Duration
-}
 
-// queueSize bounds the events waiting for delivery; more are dropped,
-// with an error in the log.
-const queueSize = 32
+	mu sync.Mutex
+	// pending is, per notifier, what waits to be delivered to it.
+	pending []*Event
+}
 
 // attempts is how often an event is tried per notifier.
 const attempts = 3
@@ -70,7 +73,8 @@ func NewDispatcher(notifiers []Notifier, minimum findings.Severity, log *slog.Lo
 	if log == nil {
 		log = slog.New(slog.DiscardHandler)
 	}
-	return &Dispatcher{notifiers: notifiers, min: minimum, log: log, queue: make(chan Event, queueSize), retryWait: 2 * time.Second}
+	return &Dispatcher{notifiers: notifiers, min: minimum, log: log, wake: make(chan struct{}, 1),
+		retryWait: 2 * time.Second, pending: make([]*Event, len(notifiers))}
 }
 
 // Send queues ev without waiting for delivery. Findings below the minimum
@@ -83,16 +87,27 @@ func (d *Dispatcher) Send(ev Event) {
 	if len(ev.New) == 0 && len(ev.Resolved) == 0 {
 		return
 	}
-	select {
-	case d.queue <- ev:
-	default:
-		d.log.Error("notification queue full; dropping an event", "new", len(ev.New), "resolved", len(ev.Resolved))
-		for _, n := range d.notifiers {
-			if d.Result != nil {
-				d.Result(n.Name(), errors.New("queue full"))
-			}
-		}
+	d.mu.Lock()
+	for i := range d.pending {
+		d.pending[i] = merge(d.pending[i], ev)
 	}
+	d.mu.Unlock()
+	select {
+	case d.wake <- struct{}{}:
+	default: // a delivery is already due
+	}
+}
+
+// merge returns what older and then newer announce together: the newer
+// event's cluster, time and link, and the changes of both.
+func merge(older *Event, newer Event) *Event {
+	if older == nil {
+		return &newer
+	}
+	c := history.Merge(history.Change{New: older.New, Resolved: older.Resolved},
+		history.Change{New: newer.New, Resolved: newer.Resolved})
+	newer.New, newer.Resolved = c.New, c.Resolved
+	return &newer
 }
 
 func (d *Dispatcher) filter(bs []history.Brief) []history.Brief {
@@ -111,14 +126,32 @@ func (d *Dispatcher) Run(ctx context.Context) {
 		select {
 		case <-ctx.Done():
 			return
-		case ev := <-d.queue:
-			for _, n := range d.notifiers {
-				err := d.deliver(ctx, n, ev)
+		case <-d.wake:
+			for i, n := range d.notifiers {
+				d.mu.Lock()
+				ev := d.pending[i]
+				d.pending[i] = nil
+				d.mu.Unlock()
+				if ev == nil || len(ev.New)+len(ev.Resolved) == 0 {
+					continue // nothing, or changes that undid each other
+				}
+				err := d.deliver(ctx, n, *ev)
+				if err != nil {
+					// Keep it for the next delivery, so that its changes are
+					// announced late rather than never.
+					d.mu.Lock()
+					if d.pending[i] == nil {
+						d.pending[i] = ev
+					} else {
+						d.pending[i] = merge(ev, *d.pending[i])
+					}
+					d.mu.Unlock()
+				}
 				if ctx.Err() != nil {
 					return
 				}
 				if err != nil {
-					d.log.Error("notification failed", "notifier", n.Name(), "error", err)
+					d.log.Error("notification failed; its changes go out with the next one", "notifier", n.Name(), "error", err)
 				} else {
 					d.log.Info("notification sent", "notifier", n.Name(), "new", len(ev.New), "resolved", len(ev.Resolved))
 				}

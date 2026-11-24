@@ -17,6 +17,15 @@
 {{- if and .Values.auth.persistentSessions (not $secret) }}
 {{- fail "auth.persistentSessions needs a secret with sessionKey" }}
 {{- end }}
+{{- /* A Secret the chart creates must hold what Lift needs; an existing one is not checked here. */}}
+{{- if and .Values.secrets.create (not .Values.secrets.existingSecret) }}
+{{- if and (eq $mode "token") (not .Values.secrets.authToken) }}
+{{- fail "auth.mode token with secrets.create needs secrets.authToken" }}
+{{- end }}
+{{- if and .Values.auth.persistentSessions (not .Values.secrets.sessionKey) }}
+{{- fail "auth.persistentSessions with secrets.create needs secrets.sessionKey" }}
+{{- end }}
+{{- end }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:

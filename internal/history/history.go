@@ -92,6 +92,53 @@ func Diff(prev, cur []Brief) Change {
 	return c
 }
 
+// Merge combines two changes in a row, older first, into what changed over
+// both: a finding that appeared and then went away again (or the other way
+// round) is in neither list.
+func Merge(older, newer Change) Change {
+	gone, back := map[string]bool{}, map[string]bool{}
+	for _, b := range newer.Resolved {
+		gone[b.Fingerprint] = true
+	}
+	for _, b := range newer.New {
+		back[b.Fingerprint] = true
+	}
+	out := Change{New: []Brief{}, Resolved: []Brief{}}
+	cancelled := map[string]bool{}
+	for _, b := range older.New {
+		if gone[b.Fingerprint] {
+			cancelled[b.Fingerprint] = true
+			continue
+		}
+		out.New = append(out.New, b)
+	}
+	for _, b := range older.Resolved {
+		if back[b.Fingerprint] {
+			cancelled[b.Fingerprint] = true
+			continue
+		}
+		out.Resolved = append(out.Resolved, b)
+	}
+	add := func(list []Brief, bs []Brief) []Brief {
+		seen := map[string]bool{}
+		for _, b := range list {
+			seen[b.Fingerprint] = true
+		}
+		for _, b := range bs {
+			if !cancelled[b.Fingerprint] && !seen[b.Fingerprint] {
+				seen[b.Fingerprint] = true
+				list = append(list, b)
+			}
+		}
+		return list
+	}
+	out.New = add(out.New, newer.New)
+	out.Resolved = add(out.Resolved, newer.Resolved)
+	sortBriefs(out.New)
+	sortBriefs(out.Resolved)
+	return out
+}
+
 // Entry is one analysis in the trend.
 type Entry struct {
 	At         time.Time      `json:"at"`
@@ -104,7 +151,10 @@ type Entry struct {
 
 // state is what the file holds.
 type state struct {
-	Version int     `json:"version"`
+	Version int `json:"version"`
+	// Cluster is the cluster that was analysed; empty in files from before
+	// it was kept.
+	Cluster string  `json:"cluster,omitempty"`
 	Entries []Entry `json:"entries"`
 	// Last are the findings of the latest analysis.
 	Last []Brief `json:"last"`
@@ -162,13 +212,18 @@ func Open(file string, size int) (*Store, error) {
 
 // Record adds an analysis's findings and returns what changed since the
 // last one recorded. The first analysis a store sees has no change: there
-// is nothing to compare it with. The file, if any, is written before
-// Record returns; an error writing it is returned with the change, which
-// still stands.
-func (s *Store) Record(at time.Time, fs []findings.Finding) (c Change, first bool, err error) {
+// is nothing to compare it with. So too the first of another cluster than
+// the one before, which also starts a new trend. The file, if any, is
+// written before Record returns; an error writing it is returned with the
+// change, which still stands.
+func (s *Store) Record(cluster string, at time.Time, fs []findings.Finding) (c Change, first bool, err error) {
 	cur := Briefs(fs)
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.st.Known && s.st.Cluster != "" && s.st.Cluster != cluster {
+		s.st.Known, s.st.Entries = false, []Entry{}
+	}
+	s.st.Cluster = cluster
 	first = !s.st.Known
 	if first {
 		c = Change{New: []Brief{}, Resolved: []Brief{}}

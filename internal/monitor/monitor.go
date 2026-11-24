@@ -28,7 +28,7 @@ type Monitor struct {
 // announce every finding already there.
 func (m *Monitor) Analysed(res *analysis.Result) {
 	fs := res.Report.Findings
-	change, first, err := m.History.Record(res.At, fs)
+	change, first, err := m.History.Record(res.Snapshot.Cluster, res.At, fs)
 	if err != nil {
 		m.log().Error("recording history failed", "error", err)
 	}

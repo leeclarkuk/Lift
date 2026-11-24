@@ -13,9 +13,10 @@ var keptPodSpec = []string{"serviceAccountName", "serviceAccount", "automountSer
 
 // Slim returns obj cut down to what Lift reads from it, for keeping many
 // objects in memory, as a watch does. Workloads keep only their name,
-// owners and the service account fields of their pod spec; other kinds
-// lose their annotations and managed fields. Objects of kinds Lift does
-// not know are returned as they are.
+// owners and the service account fields of their pod spec (or, if the pod
+// spec is not where it should be, their whole spec, so that the builder can
+// warn of it); every other kind keeps all but its metadata, of which it
+// keeps only what workloads do.
 func Slim(obj *unstructured.Unstructured) *unstructured.Unstructured {
 	meta, _ := obj.Object["metadata"].(map[string]any)
 	slimMeta := map[string]any{}

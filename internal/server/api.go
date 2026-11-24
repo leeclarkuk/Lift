@@ -566,9 +566,10 @@ func (s *Server) handleHistory(w http.ResponseWriter, _ *http.Request) {
 
 // ---- refresh ---------------------------------------------------------------------
 
-// refreshTimeout bounds a reload started from the dashboard. It is not
-// tied to the request, so closing the page does not abandon it.
-const refreshTimeout = 5 * time.Minute
+// refreshTimeout bounds each analysis, once it has its turn. A reload from
+// the dashboard is not tied to the request, so closing the page does not
+// abandon it.
+var refreshTimeout = 5 * time.Minute
 
 func (s *Server) handleRefresh(w http.ResponseWriter, r *http.Request) {
 	// The server's write timeout is shorter than a reload may take, and

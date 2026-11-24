@@ -146,6 +146,74 @@ func TestDeliverErrorsHideTheURL(t *testing.T) {
 	}
 }
 
+// flaky fails its first `fails` deliveries, then records the rest.
+type flaky struct {
+	mu    sync.Mutex
+	fails int
+	got   []Event
+	done  chan struct{}
+}
+
+func (f *flaky) Name() string { return "flaky" }
+func (f *flaky) Notify(_ context.Context, ev Event) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.fails > 0 {
+		f.fails--
+		return &permanentError{errors.New("down")}
+	}
+	f.got = append(f.got, ev)
+	f.done <- struct{}{}
+	return nil
+}
+
+func TestDispatcherKeepsFailedChanges(t *testing.T) {
+	f := &flaky{fails: 1, done: make(chan struct{}, 4)}
+	d := NewDispatcher([]Notifier{f}, findings.Info, nil)
+	results := make(chan error, 4)
+	d.Result = func(_ string, err error) { results <- err }
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go d.Run(ctx)
+
+	d.Send(Event{New: []history.Brief{brief("LIFT-001", "User/a", findings.Critical), brief("LIFT-002", "User/b", findings.High)}})
+	if err := <-results; err == nil {
+		t.Fatal("the first delivery should fail")
+	}
+	// The next change goes out with the one that failed; User/b came and
+	// went, so is in neither list.
+	d.Send(Event{New: []history.Brief{brief("LIFT-003", "User/c", findings.Low)},
+		Resolved: []history.Brief{brief("LIFT-002", "User/b", findings.High)}})
+	select {
+	case <-f.done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("no delivery")
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	ev := f.got[0]
+	if len(ev.New) != 2 || ev.New[0].Target != "User/a" || ev.New[1].Target != "User/c" || len(ev.Resolved) != 0 {
+		t.Errorf("merged event = %+v", ev)
+	}
+}
+
+func TestSendNeverBlocksOrDrops(t *testing.T) {
+	f := &flaky{done: make(chan struct{}, 1)}
+	d := NewDispatcher([]Notifier{f}, findings.Info, nil)
+	for i := range 100 { // nothing delivers yet
+		d.Send(Event{New: []history.Brief{brief("LIFT-001", "User/"+string(rune('a'+i%26))+string(rune('a'+i/26)), findings.High)}})
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go d.Run(ctx)
+	<-f.done
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.got) != 1 || len(f.got[0].New) != 100 {
+		t.Errorf("want one event of 100 findings; got %d events, %d findings", len(f.got), len(f.got[0].New))
+	}
+}
+
 type countingNotifier struct {
 	n *int
 	Notifier

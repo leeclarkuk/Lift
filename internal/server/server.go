@@ -135,6 +135,10 @@ func (s *Server) Handler() http.Handler { return s.handler }
 func (s *Server) Refresh(ctx context.Context) error {
 	s.refreshMu.Lock()
 	defer s.refreshMu.Unlock()
+	// However it was started, an analysis that hangs must not keep every
+	// later one waiting.
+	ctx, cancel := context.WithTimeout(ctx, refreshTimeout)
+	defer cancel()
 	start := time.Now()
 	res, err := s.opts.Load(ctx)
 	if err != nil {

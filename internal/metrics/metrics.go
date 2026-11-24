@@ -3,6 +3,7 @@ package metrics
 
 import (
 	"net/http"
+	"sync"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -18,8 +19,7 @@ import (
 type Metrics struct {
 	reg *prometheus.Registry
 
-	findings     *prometheus.GaugeVec
-	suppressed   *prometheus.GaugeVec
+	findings     *findingsCollector
 	changes      *prometheus.CounterVec
 	analyses     *prometheus.CounterVec
 	duration     prometheus.Histogram
@@ -32,12 +32,7 @@ type Metrics struct {
 // New registers Lift's metrics, with Go and process metrics.
 func New() *Metrics {
 	m := &Metrics{reg: prometheus.NewRegistry()}
-	m.findings = prometheus.NewGaugeVec(prometheus.GaugeOpts{
-		Name: "lift_findings", Help: "Findings of the latest analysis that are not suppressed, by rule and severity.",
-	}, []string{"rule", "severity"})
-	m.suppressed = prometheus.NewGaugeVec(prometheus.GaugeOpts{
-		Name: "lift_findings_suppressed", Help: "Suppressed findings of the latest analysis, by rule.",
-	}, []string{"rule"})
+	m.findings = newFindingsCollector()
 	m.changes = prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "lift_finding_changes_total", Help: "Findings that appeared (change=new) or went away (change=resolved) between analyses.",
 	}, []string{"change", "severity"})
@@ -65,7 +60,7 @@ func New() *Metrics {
 		ConstLabels: prometheus.Labels{"version": version.Version},
 	})
 	info.Set(1)
-	m.reg.MustRegister(m.findings, m.suppressed, m.changes, m.analyses, m.duration, m.lastSuccess,
+	m.reg.MustRegister(m.findings, m.changes, m.analyses, m.duration, m.lastSuccess,
 		m.watchEvents, m.watchErrors, m.notification, info,
 		collectors.NewGoCollector(), collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}))
 	// Start the counters at zero, so that rate() and alerts see them
@@ -84,15 +79,7 @@ func (m *Metrics) Handler() http.Handler {
 // Analysed records a successful analysis and what changed since the one
 // before.
 func (m *Metrics) Analysed(fs []findings.Finding, change history.Change, at time.Time, took time.Duration) {
-	m.findings.Reset() // rules that no longer match drop out
-	m.suppressed.Reset()
-	for _, f := range fs {
-		if f.Suppressed != nil {
-			m.suppressed.WithLabelValues(f.RuleID).Inc()
-			continue
-		}
-		m.findings.WithLabelValues(f.RuleID, f.Severity.String()).Inc()
-	}
+	m.findings.set(fs)
 	for _, b := range change.New {
 		m.changes.WithLabelValues("new", b.Severity.String()).Inc()
 	}
@@ -123,4 +110,56 @@ func (m *Metrics) Notification(notifier string, err error) {
 		result = "failure"
 	}
 	m.notification.WithLabelValues(notifier, result).Inc()
+}
+
+// findingsCollector serves the latest analysis's finding counts. They are
+// swapped whole, so a scrape sees one analysis or the next, never a mix,
+// and rules that no longer match drop out.
+type findingsCollector struct {
+	active, suppressed *prometheus.Desc
+
+	mu   sync.Mutex
+	byRS map[[2]string]int // by rule and severity
+	supp map[string]int    // by rule
+}
+
+func newFindingsCollector() *findingsCollector {
+	return &findingsCollector{
+		active: prometheus.NewDesc("lift_findings",
+			"Findings of the latest analysis that are not suppressed, by rule and severity.", []string{"rule", "severity"}, nil),
+		suppressed: prometheus.NewDesc("lift_findings_suppressed",
+			"Suppressed findings of the latest analysis, by rule.", []string{"rule"}, nil),
+		byRS: map[[2]string]int{}, supp: map[string]int{},
+	}
+}
+
+func (c *findingsCollector) set(fs []findings.Finding) {
+	byRS, supp := map[[2]string]int{}, map[string]int{}
+	for _, f := range fs {
+		if f.Suppressed != nil {
+			supp[f.RuleID]++
+			continue
+		}
+		byRS[[2]string{f.RuleID, f.Severity.String()}]++
+	}
+	c.mu.Lock()
+	c.byRS, c.supp = byRS, supp
+	c.mu.Unlock()
+}
+
+func (c *findingsCollector) Describe(ch chan<- *prometheus.Desc) {
+	ch <- c.active
+	ch <- c.suppressed
+}
+
+func (c *findingsCollector) Collect(ch chan<- prometheus.Metric) {
+	c.mu.Lock()
+	byRS, supp := c.byRS, c.supp
+	c.mu.Unlock()
+	for k, n := range byRS {
+		ch <- prometheus.MustNewConstMetric(c.active, prometheus.GaugeValue, float64(n), k[0], k[1])
+	}
+	for rule, n := range supp {
+		ch <- prometheus.MustNewConstMetric(c.suppressed, prometheus.GaugeValue, float64(n), rule)
+	}
 }
