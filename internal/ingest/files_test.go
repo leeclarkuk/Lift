@@ -1,6 +1,9 @@
 package ingest
 
 import (
+	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -58,8 +61,8 @@ func TestMultiDocAndList(t *testing.T) {
 	if rb.Subjects[1].String() != "User/alice" {
 		t.Errorf("user subject = %s", rb.Subjects[1])
 	}
-	if len(s.Warnings) != 1 || !strings.Contains(s.Warnings[0], "has no namespace") {
-		t.Errorf("warnings = %v", s.Warnings)
+	if len(s.Warnings) != 0 {
+		t.Errorf("a namespace-less SA subject is valid in a RoleBinding; warnings = %v", s.Warnings)
 	}
 
 	if len(s.ServiceAccounts) != 1 || s.ServiceAccounts[0].AutomountToken == nil || *s.ServiceAccounts[0].AutomountToken {
@@ -129,5 +132,146 @@ func TestMissingPath(t *testing.T) {
 	}
 	if _, err := LoadFiles(nil, Options{}); err == nil {
 		t.Fatal("expected error for no paths")
+	}
+}
+
+func loadString(t *testing.T, yaml string) *model.Snapshot {
+	t.Helper()
+	b := NewBuilder(Options{})
+	if err := b.AddReader(strings.NewReader(yaml), "test.yaml"); err != nil {
+		t.Fatal(err)
+	}
+	return b.Snapshot()
+}
+
+func TestSymlinkedDirectory(t *testing.T) {
+	abs, err := filepath.Abs(fixtures + "dir")
+	if err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(abs, link); err != nil {
+		t.Skipf("symlinks unsupported: %v", err)
+	}
+	s, err := LoadFiles([]string{link}, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(s.Workloads) != 3 {
+		t.Errorf("workloads = %d, want 3 through the symlink", len(s.Workloads))
+	}
+}
+
+func TestEmptyDirectoryIsAnError(t *testing.T) {
+	_, err := LoadFiles([]string{t.TempDir()}, Options{})
+	if err == nil || !strings.Contains(err.Error(), "no .yaml") {
+		t.Fatalf("expected no-manifests error, got %v", err)
+	}
+}
+
+func TestOverlappingPathsReadOnce(t *testing.T) {
+	s := load(t, Options{}, "dir", "dir/workloads.yml")
+	if len(s.Warnings) != 0 {
+		t.Errorf("overlapping inputs should not warn: %v", s.Warnings)
+	}
+}
+
+func TestGenerateNameDoesNotCollide(t *testing.T) {
+	s := loadString(t, `
+apiVersion: batch/v1
+kind: Job
+metadata: {generateName: migrate-, namespace: ops}
+spec: {template: {spec: {serviceAccountName: a}}}
+---
+apiVersion: batch/v1
+kind: Job
+metadata: {generateName: backfill-, namespace: ops}
+spec: {template: {spec: {serviceAccountName: b}}}
+`)
+	if len(s.Workloads) != 2 || len(s.Warnings) != 0 {
+		t.Fatalf("workloads=%+v warnings=%v", s.Workloads, s.Warnings)
+	}
+	if !strings.HasPrefix(s.Workloads[0].Name, "backfill-") || !strings.HasPrefix(s.Workloads[1].Name, "migrate-") {
+		t.Errorf("names = %s, %s", s.Workloads[0].Name, s.Workloads[1].Name)
+	}
+}
+
+func TestOwnedWorkloadWithDifferentIdentityIsKept(t *testing.T) {
+	s := loadString(t, `
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: web, namespace: prod}
+spec: {template: {spec: {serviceAccountName: web-sa}}}
+---
+apiVersion: apps/v1
+kind: ReplicaSet
+metadata:
+  name: web-old
+  namespace: prod
+  ownerReferences: [{apiVersion: apps/v1, kind: Deployment, name: web, uid: x, controller: true}]
+spec: {template: {spec: {serviceAccountName: admin-sa}}}
+---
+apiVersion: apps/v1
+kind: ReplicaSet
+metadata:
+  name: web-new
+  namespace: prod
+  ownerReferences: [{apiVersion: apps/v1, kind: Deployment, name: web, uid: x, controller: true}]
+spec: {template: {spec: {serviceAccountName: web-sa}}}
+`)
+	var got []string
+	for _, w := range s.Workloads {
+		got = append(got, w.Key()+"→"+w.ServiceAccount)
+	}
+	want := "Deployment/prod/web→web-sa,ReplicaSet/prod/web-old→admin-sa"
+	if g := strings.Join(got, ","); g != want {
+		t.Errorf("workloads = %s\nwant        %s", g, want)
+	}
+}
+
+func TestClusterRoleBindingSAWithoutNamespaceWarns(t *testing.T) {
+	s := loadString(t, `
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: x}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: view}
+subjects: [{kind: ServiceAccount, name: robot}]
+`)
+	if len(s.Warnings) != 1 || !strings.Contains(s.Warnings[0], "API server rejects") {
+		t.Errorf("warnings = %v", s.Warnings)
+	}
+	if got := s.Bindings[0].Subjects[0].String(); got != "ServiceAccount/default/robot" {
+		t.Errorf("subject = %s", got)
+	}
+}
+
+func TestMalformedAutomountWarns(t *testing.T) {
+	s := loadString(t, `
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: x, namespace: a}
+automountServiceAccountToken: "false"
+---
+apiVersion: v1
+kind: Pod
+metadata: {name: p, namespace: a}
+spec: {serviceAccountName: x, automountServiceAccountToken: "no"}
+`)
+	if s.ServiceAccounts[0].AutomountToken != nil || s.Workloads[0].AutomountToken != nil {
+		t.Error("malformed values should be treated as unset")
+	}
+	if len(s.Warnings) != 2 || !strings.Contains(s.Warnings[0], "non-boolean") {
+		t.Errorf("warnings = %v", s.Warnings)
+	}
+}
+
+func TestEmptyCollectionsMarshalAsArrays(t *testing.T) {
+	s := load(t, Options{}, "krane-psp.json")
+	b, err := json.Marshal(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(b), "null") {
+		t.Errorf("empty collections should be [], got %s", b)
 	}
 }

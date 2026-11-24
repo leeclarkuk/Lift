@@ -43,9 +43,11 @@ var podSpecPaths = map[string][]string{
 
 type workloadEntry struct {
 	w model.Workload
-	// ownerKey is the key of the controlling owner, if any. Owned workloads
-	// are dropped when their owner is also present, so a Deployment is not
-	// reported three times (Deployment, ReplicaSet, Pod).
+	// ownerKey is the key of the controlling owner, if any. An owned
+	// workload is dropped when its owner is present and runs pods the same
+	// way, so a Deployment is not reported three times (Deployment,
+	// ReplicaSet, Pod). It is kept when they differ, e.g. pods from an old
+	// ReplicaSet still running as a previous service account mid-rollout.
 	ownerKey string
 }
 
@@ -60,6 +62,7 @@ type Builder struct {
 	nss       map[string]model.Namespace
 	origins   map[string]string
 	warnings  []string
+	unnamed   int
 }
 
 // NewBuilder returns an empty Builder.
@@ -118,9 +121,10 @@ func (b *Builder) AddObject(obj map[string]any, origin string) error {
 	case apiVersion == "v1" && kind == model.KindServiceAccount:
 		b.addServiceAccount(u, origin)
 	case apiVersion == "v1" && kind == model.KindNamespace:
-		key := "Namespace/" + u.GetName()
+		name := b.objectName(u, origin)
+		key := "Namespace/" + name
 		b.seen(key, origin)
-		b.nss[key] = model.Namespace{Name: u.GetName(), Labels: u.GetLabels()}
+		b.nss[key] = model.Namespace{Name: name, Labels: u.GetLabels()}
 	default:
 		if _, ok := podSpecPaths[kind]; ok && isWorkloadAPIVersion(kind, apiVersion) {
 			b.addWorkload(u, origin)
@@ -148,12 +152,44 @@ func decodeInto(u *unstructured.Unstructured, out any) error {
 	return json.Unmarshal(raw, out)
 }
 
+// objectName returns the object's name. Objects created with
+// metadata.generateName (or with no name at all) get a unique placeholder so
+// they do not overwrite each other.
+func (b *Builder) objectName(u *unstructured.Unstructured, origin string) string {
+	if n := u.GetName(); n != "" {
+		return n
+	}
+	b.unnamed++
+	if gn := u.GetGenerateName(); gn != "" {
+		return fmt.Sprintf("%s<generated-%d>", gn, b.unnamed)
+	}
+	b.warnf("%s: %s has no metadata.name; calling it <unnamed-%d>", origin, u.GetKind(), b.unnamed)
+	return fmt.Sprintf("<unnamed-%d>", b.unnamed)
+}
+
+// automount reads an optional automountServiceAccountToken field, warning
+// when it is present but not a boolean.
+func (b *Builder) automount(u *unstructured.Unstructured, origin, what string, path ...string) *bool {
+	// NestedBool reports a wrongly typed value as "not found", so read the
+	// raw field to tell the two apart.
+	raw, found, err := unstructured.NestedFieldNoCopy(u.Object, path...)
+	if !found || raw == nil {
+		return nil
+	}
+	v, ok := raw.(bool)
+	if err != nil || !ok {
+		b.warnf("%s: %s has a non-boolean automountServiceAccountToken; treating it as unset (Kubernetes defaults to true)", origin, what)
+		return nil
+	}
+	return &v
+}
+
 func (b *Builder) addRole(u *unstructured.Unstructured, origin string) error {
 	var cr rbacv1.ClusterRole // Role has the same shape minus aggregationRule
 	if err := decodeInto(u, &cr); err != nil {
 		return fmt.Errorf("%s: decoding %s %q: %w", origin, u.GetKind(), u.GetName(), err)
 	}
-	r := model.Role{Kind: u.GetKind(), Name: cr.Name, Labels: cr.Labels}
+	r := model.Role{Kind: u.GetKind(), Name: b.objectName(u, origin), Labels: cr.Labels}
 	if r.Kind == model.KindRole {
 		r.Namespace = cr.Namespace
 		if r.Namespace == "" {
@@ -184,7 +220,7 @@ func (b *Builder) addBinding(u *unstructured.Unstructured, origin string) error 
 	}
 	bd := model.Binding{
 		Kind:    u.GetKind(),
-		Name:    rb.Name,
+		Name:    b.objectName(u, origin),
 		Labels:  rb.Labels,
 		RoleRef: model.RoleRef{Kind: rb.RoleRef.Kind, Name: rb.RoleRef.Name},
 	}
@@ -199,15 +235,15 @@ func (b *Builder) addBinding(u *unstructured.Unstructured, origin string) error 
 		if s.Kind == model.SubjectServiceAccount {
 			ref.Namespace = s.Namespace
 			if ref.Namespace == "" {
-				// The API server rejects this, but hand-written manifests
-				// often omit it inside a RoleBinding; assume the binding's
-				// namespace as most people intend.
-				ref.Namespace = bd.Namespace
-				if ref.Namespace == "" {
+				if bd.Kind == model.KindRoleBinding {
+					// Valid: the authorizer uses the binding's namespace.
+					ref.Namespace = bd.Namespace
+				} else {
+					// The API server rejects this in a ClusterRoleBinding.
 					ref.Namespace = b.opts.defaultNamespace()
+					b.warnf("%s: %s subject ServiceAccount %q has no namespace, which the API server rejects; assuming %q",
+						origin, bd.Key(), s.Name, ref.Namespace)
 				}
-				b.warnf("%s: %s subject ServiceAccount %q has no namespace; assuming %q",
-					origin, bd.Key(), s.Name, ref.Namespace)
 			}
 		}
 		bd.Subjects = append(bd.Subjects, ref)
@@ -218,19 +254,17 @@ func (b *Builder) addBinding(u *unstructured.Unstructured, origin string) error 
 }
 
 func (b *Builder) addServiceAccount(u *unstructured.Unstructured, origin string) {
-	sa := model.ServiceAccount{Name: u.GetName(), Namespace: u.GetNamespace(), Labels: u.GetLabels()}
+	sa := model.ServiceAccount{Name: b.objectName(u, origin), Namespace: u.GetNamespace(), Labels: u.GetLabels()}
 	if sa.Namespace == "" {
 		sa.Namespace = b.opts.defaultNamespace()
 	}
-	if v, found, err := unstructured.NestedBool(u.Object, "automountServiceAccountToken"); found && err == nil {
-		sa.AutomountToken = &v
-	}
+	sa.AutomountToken = b.automount(u, origin, sa.Key(), "automountServiceAccountToken")
 	b.seen(sa.Key(), origin)
 	b.sas[sa.Key()] = sa
 }
 
 func (b *Builder) addWorkload(u *unstructured.Unstructured, origin string) {
-	w := model.Workload{Kind: u.GetKind(), Name: u.GetName(), Namespace: u.GetNamespace()}
+	w := model.Workload{Kind: u.GetKind(), Name: b.objectName(u, origin), Namespace: u.GetNamespace()}
 	if w.Namespace == "" {
 		w.Namespace = b.opts.defaultNamespace()
 	}
@@ -244,9 +278,7 @@ func (b *Builder) addWorkload(u *unstructured.Unstructured, origin string) {
 		sa = "default"
 	}
 	w.ServiceAccount = sa
-	if v, found, err := unstructured.NestedBool(u.Object, append(append([]string{}, path...), "automountServiceAccountToken")...); found && err == nil {
-		w.AutomountToken = &v
-	}
+	w.AutomountToken = b.automount(u, origin, w.Key(), append(append([]string{}, path...), "automountServiceAccountToken")...)
 	entry := workloadEntry{w: w}
 	for _, ref := range u.GetOwnerReferences() {
 		if ref.Controller != nil && *ref.Controller {
@@ -259,7 +291,15 @@ func (b *Builder) addWorkload(u *unstructured.Unstructured, origin string) {
 
 // Snapshot returns the accumulated, sorted snapshot.
 func (b *Builder) Snapshot() *model.Snapshot {
-	s := &model.Snapshot{Cluster: b.opts.Cluster, Warnings: append([]string(nil), b.warnings...)}
+	s := &model.Snapshot{
+		Cluster:         b.opts.Cluster,
+		Roles:           []model.Role{},
+		Bindings:        []model.Binding{},
+		ServiceAccounts: []model.ServiceAccount{},
+		Workloads:       []model.Workload{},
+		Namespaces:      []model.Namespace{},
+		Warnings:        append([]string(nil), b.warnings...),
+	}
 	for _, r := range b.roles {
 		s.Roles = append(s.Roles, r)
 	}
@@ -270,10 +310,8 @@ func (b *Builder) Snapshot() *model.Snapshot {
 		s.ServiceAccounts = append(s.ServiceAccounts, sa)
 	}
 	for _, e := range b.workloads {
-		if e.ownerKey != "" {
-			if _, ownerPresent := b.workloads[e.ownerKey]; ownerPresent {
-				continue
-			}
+		if owner, ok := b.workloads[e.ownerKey]; ok && sameIdentity(owner.w, e.w) {
+			continue
 		}
 		s.Workloads = append(s.Workloads, e.w)
 	}
@@ -282,4 +320,16 @@ func (b *Builder) Snapshot() *model.Snapshot {
 	}
 	s.Sort()
 	return s
+}
+
+// sameIdentity reports whether two workloads run pods with the same service
+// account and token-mount setting.
+func sameIdentity(a, b model.Workload) bool {
+	if a.ServiceAccount != b.ServiceAccount {
+		return false
+	}
+	if (a.AutomountToken == nil) != (b.AutomountToken == nil) {
+		return false
+	}
+	return a.AutomountToken == nil || *a.AutomountToken == *b.AutomountToken
 }

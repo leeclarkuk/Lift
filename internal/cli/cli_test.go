@@ -3,6 +3,8 @@ package cli
 import (
 	"bytes"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -33,7 +35,7 @@ func TestSnapshotJSON(t *testing.T) {
 }
 
 func TestSnapshotSummaryWarnsOnStderr(t *testing.T) {
-	out, errOut, err := run(t, "snapshot", "-f", "../../testdata/ingest/multi.yaml")
+	out, errOut, err := run(t, "snapshot", "-f", "../../testdata/ingest/dup.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -48,5 +50,23 @@ func TestSnapshotErrors(t *testing.T) {
 	}
 	if _, _, err := run(t, "snapshot", "-o", "xml", "-f", "../../testdata/ingest/multi.yaml"); err == nil {
 		t.Error("expected error for unknown format")
+	}
+}
+
+func TestFilenameWithComma(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "eu,us")
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	src, err := os.ReadFile("../../testdata/ingest/multi.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := filepath.Join(dir, "rbac.yaml")
+	if err := os.WriteFile(f, src, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := run(t, "snapshot", "-f", f); err != nil {
+		t.Fatalf("a comma in a path must not split it: %v", err)
 	}
 }

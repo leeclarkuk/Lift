@@ -18,7 +18,7 @@ type sourceFlags struct {
 }
 
 func (f *sourceFlags) register(cmd *cobra.Command) {
-	cmd.Flags().StringSliceVarP(&f.files, "filename", "f", nil,
+	cmd.Flags().StringArrayVarP(&f.files, "filename", "f", nil,
 		"manifest file or directory to read (repeatable; - for stdin)")
 	cmd.Flags().StringVar(&f.defaultNamespace, "default-namespace", "default",
 		"namespace assumed for namespaced objects that have none")

@@ -20,7 +20,8 @@ var manifestExts = map[string]bool{".yaml": true, ".yml": true, ".json": true}
 
 // LoadFiles reads Kubernetes manifests from the given paths and builds a
 // snapshot. Each path may be a file, a directory (walked recursively for
-// .yaml/.yml/.json, skipping hidden directories) or "-" for stdin. Files may
+// .yaml/.yml/.json, skipping hidden directories; symlinks inside it are not
+// followed) or "-" for stdin. A directory with no manifests is an error. Files may
 // hold multiple YAML documents, JSON, or List objects such as
 // `kubectl get -o yaml` output.
 func LoadFiles(paths []string, opts Options) (*model.Snapshot, error) {
@@ -28,6 +29,7 @@ func LoadFiles(paths []string, opts Options) (*model.Snapshot, error) {
 		return nil, errors.New("no input paths given")
 	}
 	b := NewBuilder(opts)
+	read := map[string]bool{} // files already read, by resolved absolute path
 	for _, p := range paths {
 		if p == "-" {
 			if err := b.AddReader(os.Stdin, "<stdin>"); err != nil {
@@ -40,6 +42,19 @@ func LoadFiles(paths []string, opts Options) (*model.Snapshot, error) {
 			return nil, err
 		}
 		for _, f := range files {
+			// Overlapping inputs (a directory and a file inside it) would
+			// otherwise look like conflicting redefinitions.
+			id := f
+			if abs, err := filepath.Abs(f); err == nil {
+				id = abs
+			}
+			if resolved, err := filepath.EvalSymlinks(id); err == nil {
+				id = resolved
+			}
+			if read[id] {
+				continue
+			}
+			read[id] = true
 			if err := addFile(b, f); err != nil {
 				return nil, err
 			}
@@ -56,24 +71,40 @@ func expand(p string) ([]string, error) {
 	if !info.IsDir() {
 		return []string{p}, nil
 	}
+	// WalkDir does not follow a symlinked root, so resolve it first.
+	root, err := filepath.EvalSymlinks(p)
+	if err != nil {
+		return nil, err
+	}
 	var files []string
-	err = filepath.WalkDir(p, func(path string, d fs.DirEntry, err error) error {
+	err = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
 		if d.IsDir() {
-			if path != p && strings.HasPrefix(d.Name(), ".") {
+			if path != root && strings.HasPrefix(d.Name(), ".") {
 				return filepath.SkipDir
 			}
 			return nil
 		}
 		if manifestExts[strings.ToLower(filepath.Ext(path))] {
-			files = append(files, path)
+			// Report paths as the user wrote them, not the resolved target.
+			rel, err := filepath.Rel(root, path)
+			if err != nil {
+				return err
+			}
+			files = append(files, filepath.Join(p, rel))
 		}
 		return nil
 	})
+	if err != nil {
+		return nil, err
+	}
+	if len(files) == 0 {
+		return nil, fmt.Errorf("%s: no .yaml, .yml or .json files found", p)
+	}
 	sort.Strings(files)
-	return files, err
+	return files, nil
 }
 
 func addFile(b *Builder, path string) error {
