@@ -4,7 +4,7 @@ Kubernetes RBAC and effective-access analyser: a single Go binary that finds
 risky permissions and answers "who can *effectively* do X?" — including
 impersonation, escalate/bind, and pod-creation → service-account escalation.
 
-> Status: early development (phase 2 of 8: effective-access engine).
+> Status: early development (phase 3 of 8: rules and findings).
 
 ## Build
 
@@ -61,10 +61,97 @@ Also modelled: ClusterRole aggregation (transitive), implicit groups
 `system:unauthenticated`), RoleBinding vs ClusterRoleBinding scope,
 `resourceNames`, `*/subresource` wildcards, and non-resource URLs.
 
+## Scan for risky access
+
+```sh
+lift scan -f ./manifests                          # table, worst first
+lift scan -f ./manifests -o json
+lift scan -f ./manifests --fail-on high           # CI gate: exit 2 on high or critical
+lift scan -f ./manifests --write-baseline lift-baseline.json
+lift scan -f ./manifests --baseline lift-baseline.json --fail-on medium   # fail only on new findings
+```
+
+A scan runs Lift's 31 built-in rules (see `lift rules list`) over subjects'
+effective access, over roles, and over bindings. Subject findings carry the
+access path that causes them, and the workloads that run as the subject.
+
+Kubernetes system subjects, bootstrap roles and bindings, and roles managed
+by EKS, GKE, AKS or OpenShift are skipped unless a rule sets
+`includeSystem: true`.
+
+With `--baseline`, findings recorded in the baseline are reported but don't
+fail the scan; the summary also counts new and resolved findings. Findings
+are matched by a fingerprint of rule, target and namespace.
+
+### Configuration: `.lift.yaml`
+
+Read from the working directory, or from `--config FILE`. Unknown fields
+and unknown rule ids are errors.
+
+```yaml
+rules: [./policy]              # extra rule files or directories (relative to this file)
+disable: [LIFT-035]
+severity: {LIFT-010: high}
+params:
+  LIFT-041: {allowedRoles: [system:basic-user, docs-reader]}   # replaces that param's default
+suppressions:
+  - rule: LIFT-001              # glob patterns: rule, target, namespace
+    target: ServiceAccount/flux-system/*
+    reason: Flux manages the cluster      # required
+    expires: 2027-03-31                   # optional; valid through that day
+```
+
+Expired suppressions stop applying and are reported as warnings, as are
+suppressions that match no finding. `--disable ID` and `--rules PATH` work on
+the command line too.
+
+### Writing rules
+
+Rules are YAML, with optional [CEL](https://cel.dev) conditions:
+
+```yaml
+rules:
+  - id: ORG-001
+    title: Subject can read secrets in production
+    severity: high
+    category: secrets
+    target: effective          # effective | direct | role | binding
+    scope: namespace           # any (default) | cluster | namespace
+    match:                     # any of these grants
+      - verbs: [get, list, watch]
+        resources: [secrets]   # apiGroups defaults to [""]
+    when: scope in params.namespaces && !can('*', '*', scope)
+    params: {namespaces: [prod]}
+    tests:
+      - name: prod reader
+        manifests: |
+          apiVersion: rbac.authorization.k8s.io/v1
+          kind: RoleBinding
+          ...
+        expect: ["User/alice@prod"]     # TARGET or TARGET@NAMESPACE
+```
+
+A rule with the id of a built-in rule replaces it; `{id: LIFT-006, disabled: true}`
+turns one off.
+
+| Target | Evaluates | CEL variables |
+|--------|-----------|---------------|
+| `effective` | each subject's access, including escalation | `subject`, `scope`, `grants`, `escalated`, `reaches`, `workloads`, `params`; `can(verb, resource[, ns])`, `canReach(subject)` |
+| `direct` | the same, plain RBAC grants only | as above |
+| `role` | each rule in each Role / ClusterRole | `role`, `rule`, `params` |
+| `binding` | each RoleBinding / ClusterRoleBinding (`when` only) | `binding`, `params` |
+
+```sh
+lift rules list [--rules ./policy]     # rules a scan would use
+lift rules test ./policy               # run inline tests; exit 1 on failure
+lift rules test                        # test built-in and configured rules
+lift rules lint ./policy               # parse, validate and compile
+```
+
 ## Exit codes
 
 | Code | Meaning |
 |------|---------|
 | 0 | success |
 | 1 | usage or runtime error |
-| 2 | findings at or above `--fail-on` (from `lift scan`, coming in phase 3) |
+| 2 | `lift scan`: unsuppressed findings at or above `--fail-on` (only new ones when `--baseline` is given) |

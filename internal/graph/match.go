@@ -100,3 +100,19 @@ func (g Grant) Covers(req Request) bool {
 	}
 	return scopeCovers(g.Namespace, req.Namespace) && ruleCovers(g.Rule, req)
 }
+
+// RuleAllows reports whether rule allows verb on group/resource for at least
+// one object. With anyName false, a rule limited by resourceNames does not
+// count (it allows only some objects); with anyName true it does.
+func RuleAllows(rule model.PolicyRule, verb, group, resource string, anyName bool) bool {
+	if len(rule.Resources) == 0 || !verbMatches(rule.Verbs, verb) ||
+		!groupMatches(rule.APIGroups, group) || !resourceMatches(rule.Resources, resource) {
+		return false
+	}
+	return anyName || len(rule.ResourceNames) == 0
+}
+
+// RuleAllowsURL reports whether rule allows verb on a non-resource URL.
+func RuleAllowsURL(rule model.PolicyRule, verb, url string) bool {
+	return verbMatches(rule.Verbs, verb) && urlMatches(rule.NonResourceURLs, url)
+}

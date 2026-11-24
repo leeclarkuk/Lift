@@ -1,0 +1,147 @@
+# Rules about what roles contain, whether or not they are bound yet. These
+# catch risky definitions before they reach a cluster. Kubernetes default
+# roles and vendor-managed roles are skipped.
+rules:
+- id: LIFT-030
+  title: Role uses wildcards
+  severity: medium
+  category: least-privilege
+  description: >-
+    A "*" verb or resource grants everything that exists now and anything
+    added later, including new subresources and custom resources.
+  remediation: List the verbs and resources the role needs.
+  target: role
+  when: "'*' in rule.verbs || '*' in rule.resources"
+  tests:
+  - manifests: |
+      apiVersion: rbac.authorization.k8s.io/v1
+      kind: ClusterRole
+      metadata: {name: lazy}
+      rules: [{apiGroups: [apps], resources: ["*"], verbs: [get]}]
+      ---
+      apiVersion: rbac.authorization.k8s.io/v1
+      kind: Role
+      metadata: {name: precise, namespace: dev}
+      rules: [{apiGroups: [""], resources: [configmaps], verbs: [get]}]
+      ---
+      apiVersion: rbac.authorization.k8s.io/v1
+      kind: ClusterRole
+      metadata: {name: cluster-admin}
+      rules: [{apiGroups: ["*"], resources: ["*"], verbs: ["*"]}]
+    expect: [ClusterRole/lazy]
+
+- id: LIFT-031
+  title: Role can read secrets
+  severity: low
+  category: secrets
+  description: The role reads secrets without naming which ones.
+  remediation: Add resourceNames for the secrets the role needs.
+  target: role
+  match:
+  - {verbs: [get, list, watch], resources: [secrets]}
+  tests:
+  - manifests: |
+      apiVersion: rbac.authorization.k8s.io/v1
+      kind: Role
+      metadata: {name: all, namespace: dev}
+      rules: [{apiGroups: [""], resources: [secrets], verbs: [list]}]
+      ---
+      apiVersion: rbac.authorization.k8s.io/v1
+      kind: Role
+      metadata: {name: named, namespace: dev}
+      rules: [{apiGroups: [""], resources: [secrets], resourceNames: [tls], verbs: [get]}]
+    expect: [Role/dev/all@dev]
+
+- id: LIFT-032
+  title: Role can exec into pods
+  severity: low
+  category: workloads
+  description: The role allows exec or attach into running containers.
+  remediation: Keep exec in a separate, rarely bound role.
+  target: role
+  match:
+  - {verbs: [create, get], resources: [pods/exec, pods/attach]}
+  tests:
+  - manifests: |
+      apiVersion: rbac.authorization.k8s.io/v1
+      kind: ClusterRole
+      metadata: {name: debug}
+      rules: [{apiGroups: [""], resources: [pods/exec], verbs: [create]}]
+    expect: [ClusterRole/debug]
+
+- id: LIFT-033
+  title: Role allows impersonation
+  severity: medium
+  category: privilege
+  description: The role lets holders act as other users, groups or service accounts.
+  remediation: Limit impersonation to named identities with resourceNames.
+  target: role
+  match:
+  - {verbs: [impersonate], resources: [users, groups, serviceaccounts], anyName: true}
+  tests:
+  - manifests: |
+      apiVersion: rbac.authorization.k8s.io/v1
+      kind: ClusterRole
+      metadata: {name: imp}
+      rules: [{apiGroups: [""], resources: [groups], verbs: [impersonate]}]
+    expect: [ClusterRole/imp]
+
+- id: LIFT-034
+  title: Role allows bind or escalate
+  severity: medium
+  category: privilege
+  description: The role lets holders grant permissions they do not hold themselves.
+  remediation: Remove bind and escalate, or limit bind to named roles.
+  target: role
+  match:
+  - {verbs: [bind, escalate], apiGroups: [rbac.authorization.k8s.io], resources: [roles, clusterroles], anyName: true}
+  tests:
+  - manifests: |
+      apiVersion: rbac.authorization.k8s.io/v1
+      kind: ClusterRole
+      metadata: {name: binder}
+      rules: [{apiGroups: [rbac.authorization.k8s.io], resources: [clusterroles], resourceNames: [view], verbs: [bind]}]
+    expect: [ClusterRole/binder]
+
+- id: LIFT-035
+  title: Role is not used
+  severity: info
+  category: hygiene
+  description: >-
+    No binding references the role and it is not aggregated into another
+    role. Unused roles are easy to bind by mistake later.
+  remediation: Delete the role if nothing needs it.
+  target: role
+  when: "role.bindings == 0 && !role.aggregatedInto && !role.aggregates"
+  tests:
+  - manifests: |
+      apiVersion: rbac.authorization.k8s.io/v1
+      kind: ClusterRole
+      metadata: {name: orphan}
+      rules: [{apiGroups: [""], resources: [pods], verbs: [get]}]
+      ---
+      apiVersion: rbac.authorization.k8s.io/v1
+      kind: ClusterRole
+      metadata: {name: used}
+      rules: [{apiGroups: [""], resources: [pods], verbs: [get]}]
+      ---
+      apiVersion: rbac.authorization.k8s.io/v1
+      kind: RoleBinding
+      metadata: {name: used, namespace: dev}
+      roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: used}
+      subjects: [{kind: User, name: a}]
+      ---
+      apiVersion: rbac.authorization.k8s.io/v1
+      kind: ClusterRole
+      metadata: {name: piece, labels: {agg: "true"}}
+      rules: [{apiGroups: [""], resources: [pods], verbs: [list]}]
+      ---
+      apiVersion: rbac.authorization.k8s.io/v1
+      kind: ClusterRole
+      metadata: {name: whole}
+      aggregationRule: {clusterRoleSelectors: [{matchLabels: {agg: "true"}}]}
+      ---
+      apiVersion: rbac.authorization.k8s.io/v1
+      kind: Role
+      metadata: {name: empty, namespace: dev}
+    expect: [ClusterRole/orphan, Role/dev/empty@dev]

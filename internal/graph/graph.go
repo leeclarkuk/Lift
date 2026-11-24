@@ -53,6 +53,8 @@ type Graph struct {
 	mounted    map[model.SubjectRef]bool // SAs with a token-mounting workload
 	namespaces []string
 	issues     []BindingIssue
+	boundBy    map[string][]*model.Binding // role key → bindings referencing it
+	aggregated map[string]bool             // role keys aggregated into another role
 
 	mu        sync.Mutex
 	identity  map[string]*identity
@@ -62,16 +64,18 @@ type Graph struct {
 // Build indexes the snapshot.
 func Build(snap *model.Snapshot) *Graph {
 	g := &Graph{
-		Snap:      snap,
-		roles:     map[string]*model.Role{},
-		rules:     map[string][]sourcedRule{},
-		bySubject: map[string][]*model.Binding{},
-		workloads: map[string][]model.Workload{},
-		sas:       map[string]*model.ServiceAccount{},
-		saByNS:    map[string][]model.SubjectRef{},
-		mounted:   map[model.SubjectRef]bool{},
-		identity:  map[string]*identity{},
-		effective: map[string]*Effective{},
+		Snap:       snap,
+		roles:      map[string]*model.Role{},
+		rules:      map[string][]sourcedRule{},
+		bySubject:  map[string][]*model.Binding{},
+		workloads:  map[string][]model.Workload{},
+		sas:        map[string]*model.ServiceAccount{},
+		saByNS:     map[string][]model.SubjectRef{},
+		boundBy:    map[string][]*model.Binding{},
+		aggregated: map[string]bool{},
+		mounted:    map[model.SubjectRef]bool{},
+		identity:   map[string]*identity{},
+		effective:  map[string]*Effective{},
 	}
 	for i := range snap.Roles {
 		r := &snap.Roles[i]
@@ -79,6 +83,11 @@ func Build(snap *model.Snapshot) *Graph {
 	}
 	for key := range g.roles {
 		g.rules[key] = g.resolveRules(key, map[string]bool{})
+		for _, sr := range g.rules[key] {
+			if sr.from != "" {
+				g.aggregated[sr.from] = true
+			}
+		}
 	}
 
 	nsSet := map[string]bool{}
@@ -112,6 +121,7 @@ func Build(snap *model.Snapshot) *Graph {
 		if b.Namespace != "" {
 			nsSet[b.Namespace] = true
 		}
+		g.boundBy[g.roleRefKey(b)] = append(g.boundBy[g.roleRefKey(b)], b)
 		if _, ok := g.roles[g.roleRefKey(b)]; !ok {
 			g.issues = append(g.issues, BindingIssue{Binding: b.Key(),
 				Problem: fmt.Sprintf("references %s %q, which does not exist", b.RoleRef.Kind, b.RoleRef.Name)})
@@ -294,3 +304,17 @@ func ParseSubject(s string) (model.SubjectRef, error) {
 	}
 	return model.SubjectRef{}, fmt.Errorf("invalid subject %q: want user/NAME, group/NAME or sa/NAMESPACE/NAME", s)
 }
+
+// RoleRefKey returns the key of the role a binding references.
+func (g *Graph) RoleRefKey(b *model.Binding) string { return g.roleRefKey(b) }
+
+// BindingsTo returns the bindings that reference a role.
+func (g *Graph) BindingsTo(roleKey string) []*model.Binding { return g.boundBy[roleKey] }
+
+// AggregatedInto reports whether a ClusterRole's rules are aggregated into
+// another ClusterRole.
+func (g *Graph) AggregatedInto(roleKey string) bool { return g.aggregated[roleKey] }
+
+// BindingsFor returns the bindings that name a subject explicitly (not via
+// implicit groups).
+func (g *Graph) BindingsFor(s model.SubjectRef) []*model.Binding { return g.bySubject[s.String()] }

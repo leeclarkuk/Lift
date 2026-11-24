@@ -2,6 +2,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
 
@@ -10,6 +11,11 @@ import (
 
 func main() {
 	if err := cli.NewRootCommand("lift", os.Stdout, os.Stderr).Execute(); err != nil {
+		var exit *cli.ExitCodeError
+		if errors.As(err, &exit) {
+			fmt.Fprintln(os.Stderr, exit.Msg)
+			os.Exit(exit.Code)
+		}
 		fmt.Fprintln(os.Stderr, "error:", err)
 		os.Exit(cli.ExitError)
 	}
