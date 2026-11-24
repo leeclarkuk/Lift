@@ -69,6 +69,13 @@
       "workloads": [
         "Deployment/ci/build"
       ],
+      "locations": [
+        {
+          "object": "RoleBinding/ci/b",
+          "file": "manifests/ci.yaml",
+          "line": 4
+        }
+      ],
       "fingerprint": "0bdf785464a07bb3",
       "suppressed": {
         "rule": "LIFT-003",

@@ -37,6 +37,7 @@ func sample() *Report {
 			New:       ptr(false)},
 		{RuleID: "LIFT-003", Title: "Subject can read secrets in a namespace", Severity: findings.Medium, Category: "secrets",
 			Target: "ServiceAccount/ci/builder", Namespace: "ci", Workloads: []string{"Deployment/ci/build"},
+			Locations:  []findings.Location{{Object: "RoleBinding/ci/b", File: "manifests/ci.yaml", Line: 4}},
 			Suppressed: &findings.Suppression{Rule: "LIFT-003", Reason: "build needs it"}, New: ptr(true)},
 		{RuleID: "LIFT-035", Title: "Role is not used", Severity: findings.Info, Target: "ClusterRole/old", New: ptr(true)},
 	}
@@ -129,11 +130,13 @@ func TestSARIFIsConsistent(t *testing.T) {
 			} `json:"results"`
 		} `json:"runs"`
 	}
-	if err := json.Unmarshal(render(t, SARIF, sample(), Options{}), &log); err != nil {
+	r := sample()
+	if err := json.Unmarshal(render(t, SARIF, r, Options{}), &log); err != nil {
 		t.Fatal(err)
 	}
 	run := log.Runs[0]
-	if log.Version != "2.1.0" || len(run.Tool.Driver.Rules) != 4 || len(run.Results) != 4 {
+	// LIFT-035's finding has no location, so it is left out.
+	if log.Version != "2.1.0" || len(run.Tool.Driver.Rules) != 4 || len(run.Results) != 3 || r.Unlocated() != 1 {
 		t.Fatalf("shape: %+v", log)
 	}
 	for _, res := range run.Results {
@@ -146,14 +149,14 @@ func TestSARIFIsConsistent(t *testing.T) {
 			}
 		}
 	}
-	if r := run.Results[0]; r.Level != "error" || r.BaselineState != "new" || len(r.Locations) != 1 {
-		t.Errorf("first result: %+v", r)
+	if res := run.Results[0]; res.Level != "error" || res.BaselineState != "new" || len(res.Locations) != 1 {
+		t.Errorf("first result: %+v", res)
 	}
-	if r := run.Results[1]; r.Level != "warning" || r.BaselineState != "unchanged" {
-		t.Errorf("second result: %+v", r)
+	if res := run.Results[1]; res.Level != "warning" || res.BaselineState != "unchanged" {
+		t.Errorf("second result: %+v", res)
 	}
-	if r := run.Results[2]; len(r.Suppressions) != 1 || r.Suppressions[0]["justification"] != "build needs it" {
-		t.Errorf("suppressed result: %+v", r)
+	if res := run.Results[2]; len(res.Suppressions) != 1 || res.Suppressions[0]["justification"] != "build needs it" {
+		t.Errorf("suppressed result: %+v", res)
 	}
 	if sev := run.Tool.Driver.Rules[0].Properties["security-severity"]; sev != "9.5" {
 		t.Errorf("security-severity = %v", sev)
@@ -213,6 +216,28 @@ func TestMarkdownEscapesAndCaps(t *testing.T) {
 	}
 	if md := string(render(t, Markdown, r, Options{})); !strings.Contains(md, "8 more findings not shown") {
 		t.Errorf("cap note missing")
+	}
+}
+
+func TestPaths(t *testing.T) {
+	wd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cases := map[string][2]string{ // file → {SARIF URI, display path}
+		"manifests/a.yaml":                    {"manifests/a.yaml", "manifests/a.yaml"},
+		"./..config/a.yaml":                   {"..config/a.yaml", "..config/a.yaml"},
+		filepath.Join(wd, "x", "b c.yaml"):    {"x/b%20c.yaml", "x/b c.yaml"},
+		filepath.Join(wd, "..", "out.yaml"):   {"file://" + filepath.ToSlash(filepath.Join(filepath.Dir(wd), "out.yaml")), filepath.ToSlash(filepath.Join(filepath.Dir(wd), "out.yaml"))},
+		filepath.Join("..", "..", "t", "y.y"): {"file://" + filepath.ToSlash(filepath.Join(filepath.Dir(filepath.Dir(wd)), "t", "y.y")), "../../t/y.y"},
+	}
+	for in, want := range cases {
+		if got := fileURI(in); got != want[0] {
+			t.Errorf("fileURI(%q) = %q, want %q", in, got, want[0])
+		}
+		if got := displayPath(in); got != want[1] {
+			t.Errorf("displayPath(%q) = %q, want %q", in, got, want[1])
+		}
 	}
 }
 

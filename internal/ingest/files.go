@@ -146,7 +146,7 @@ func (b *Builder) addFile(f inputFile) error {
 	defer fh.Close()
 	b.pos.file = f.path
 	err = b.AddReader(fh, f.path)
-	b.pos = position{}
+	b.pos = position{item: -1}
 	if err != nil && f.walked {
 		b.warnf("skipping the rest of %s: not a Kubernetes manifest (%v)", f.path, err)
 		return nil
@@ -159,13 +159,14 @@ func (b *Builder) addFile(f inputFile) error {
 // accepts JSON and YAML flow mappings such as {kind: List, items: []}.
 func (b *Builder) AddReader(r io.Reader, origin string) error {
 	doc := 0
-	return splitDocuments(r, func(lines []string, start int) error {
+	return splitDocuments(r, origin, func(lines []string, start int) error {
 		doc++
+		raw := []byte(strings.Join(lines, ""))
 		var obj map[string]any
-		if err := yaml.Unmarshal([]byte(strings.Join(lines, "")), &obj); err != nil {
+		if err := yaml.Unmarshal(raw, &obj); err != nil {
 			return fmt.Errorf("%s: document %d: %w", origin, doc, err)
 		}
-		b.pos.start, b.pos.first, b.pos.lines, b.pos.next = start, firstContentLine(lines, start), lines, -1
+		b.pos.start, b.pos.first, b.pos.raw, b.pos.items, b.pos.item = start, firstContentLine(lines, start), raw, nil, -1
 		return b.AddObject(obj, origin)
 	})
 }
@@ -173,8 +174,9 @@ func (b *Builder) AddReader(r io.Reader, origin string) error {
 // splitDocuments calls fn with the lines (newlines kept) of each YAML
 // document in r and the 1-based line number of its first line. Documents
 // are separated, as by the Kubernetes YAML reader, by lines that start with
-// "---" followed only by whitespace. Empty documents are skipped.
-func splitDocuments(r io.Reader, fn func(lines []string, start int) error) error {
+// "---" followed only by whitespace or a comment; "---" followed by anything
+// else is an error, as it is there. Empty documents are skipped.
+func splitDocuments(r io.Reader, origin string, fn func(lines []string, start int) error) error {
 	br := bufio.NewReader(r)
 	var lines []string
 	start, n := 1, 0
@@ -189,7 +191,10 @@ func splitDocuments(r io.Reader, fn func(lines []string, start int) error) error
 		line, err := br.ReadString('\n')
 		if line != "" {
 			n++
-			if rest, ok := strings.CutPrefix(line, "---"); ok && strings.TrimSpace(rest) == "" {
+			if rest, ok := strings.CutPrefix(line, "---"); ok {
+				if t := strings.TrimSpace(rest); t != "" && !strings.HasPrefix(t, "#") {
+					return fmt.Errorf("%s: line %d: only a comment may follow the document separator ---", origin, n)
+				}
 				if ferr := flush(); ferr != nil {
 					return ferr
 				}

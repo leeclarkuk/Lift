@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -214,14 +215,43 @@ func writeTable(out io.Writer, r *Report, opts Options) error {
 }
 
 // relPath renders a source file as a forward-slash path relative to the
-// working directory when it is inside it, as code-scanning tools expect.
-func relPath(file string) string {
-	if filepath.IsAbs(file) {
-		if wd, err := os.Getwd(); err == nil {
-			if rel, err := filepath.Rel(wd, file); err == nil && !strings.HasPrefix(rel, "..") {
-				file = rel
-			}
+// working directory; ok is false when the file is outside it, and the path
+// is then absolute.
+func relPath(file string) (path string, ok bool) {
+	abs, err := filepath.Abs(file)
+	if err != nil {
+		return filepath.ToSlash(file), false
+	}
+	wd, err := os.Getwd()
+	if err != nil {
+		return filepath.ToSlash(abs), false
+	}
+	rel, err := filepath.Rel(wd, abs)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return filepath.ToSlash(abs), false
+	}
+	return filepath.ToSlash(rel), true
+}
+
+// displayPath is the path relative to the working directory, or as given
+// when outside it, for people and test reports.
+func displayPath(file string) string {
+	if p, inside := relPath(file); inside {
+		return p
+	}
+	return filepath.ToSlash(filepath.Clean(file))
+}
+
+// fileURI renders a source file for SARIF: a relative URI inside the
+// working directory (the repository root in CI), else a file:// URI.
+func fileURI(file string) string {
+	p, inside := relPath(file)
+	u := url.URL{Path: p}
+	if !inside {
+		u = url.URL{Scheme: "file", Path: p}
+		if !strings.HasPrefix(p, "/") {
+			u.Path = "/" + p // Windows drive paths
 		}
 	}
-	return strings.TrimPrefix(filepath.ToSlash(filepath.Clean(file)), "./")
+	return u.String()
 }

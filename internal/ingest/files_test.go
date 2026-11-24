@@ -512,3 +512,79 @@ items:
 		t.Errorf("objects not read from a file have no source: %+v", r.Source)
 	}
 }
+
+func writeTemp(t *testing.T, name, body string) string {
+	t.Helper()
+	file := filepath.Join(t.TempDir(), name)
+	if err := os.WriteFile(file, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return file
+}
+
+func TestListItemsLocatedByTheirOwnMetadata(t *testing.T) {
+	// Same name on every item, and on roleRef and subject lines: each
+	// object must still get its own line.
+	file := writeTemp(t, "list.yaml", `apiVersion: v1
+kind: List
+items:
+- apiVersion: v1
+  kind: ServiceAccount
+  metadata: {name: foo, namespace: dev}
+- apiVersion: rbac.authorization.k8s.io/v1
+  kind: Role
+  metadata:
+    name: foo
+    namespace: dev
+- apiVersion: rbac.authorization.k8s.io/v1
+  kind: RoleBinding
+  roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: foo}
+  subjects: [{kind: ServiceAccount, name: foo}]
+  metadata:
+    name: foo
+    namespace: dev
+`)
+	s, err := LoadFiles([]string{file}, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if l := s.Roles[0].Source.Line; l != 10 {
+		t.Errorf("role at line %d, want 10", l)
+	}
+	if l := s.Bindings[0].Source.Line; l != 17 {
+		t.Errorf("binding at line %d, want 17", l)
+	}
+
+	// Single-line JSON: every item is on line 1.
+	file = writeTemp(t, "one.json", `{"kind":"List","apiVersion":"v1","items":[{"apiVersion":"rbac.authorization.k8s.io/v1","kind":"ClusterRole","metadata":{"name":"a"}},{"apiVersion":"rbac.authorization.k8s.io/v1","kind":"ClusterRole","metadata":{"name":"b"}}]}`)
+	if s, err = LoadFiles([]string{file}, Options{}); err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range s.Roles {
+		if r.Source.Line != 1 {
+			t.Errorf("%s at line %d", r.Key(), r.Source.Line)
+		}
+	}
+}
+
+func TestSeparatorComments(t *testing.T) {
+	file := writeTemp(t, "c.yaml", `apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: one}
+--- # the second document
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: two}
+`)
+	s, err := LoadFiles([]string{file}, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(s.Roles) != 2 || s.Roles[1].Source.Line != 5 {
+		t.Errorf("roles = %+v", s.Roles)
+	}
+	bad := writeTemp(t, "bad.yaml", "kind: Namespace\n--- kind: x\n")
+	if _, err := LoadFiles([]string{bad}, Options{}); err == nil || !strings.Contains(err.Error(), "line 2") {
+		t.Errorf("content after --- should be an error naming the line, got %v", err)
+	}
+}

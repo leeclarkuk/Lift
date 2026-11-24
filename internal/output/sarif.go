@@ -95,6 +95,18 @@ type sarifSupp struct {
 	Justification string `json:"justification"`
 }
 
+// Unlocated counts findings with no manifest location, which SARIF output
+// leaves out.
+func (r *Report) Unlocated() int {
+	n := 0
+	for _, f := range r.Findings {
+		if len(f.Locations) == 0 {
+			n++
+		}
+	}
+	return n
+}
+
 // FingerprintKey names Lift's fingerprint in SARIF partialFingerprints.
 const FingerprintKey = "liftFingerprint/v1"
 
@@ -135,7 +147,7 @@ func ruleHelp(r Rule) sarifText {
 
 func location(l findings.Location) sarifLocation {
 	loc := sarifLocation{
-		PhysicalLocation: &sarifPhysical{ArtifactLocation: sarifArtifact{URI: relPath(l.File)}},
+		PhysicalLocation: &sarifPhysical{ArtifactLocation: sarifArtifact{URI: fileURI(l.File)}},
 		LogicalLocations: []sarifLogical{{Name: l.Object, Kind: "resource"}},
 	}
 	if l.Line > 0 {
@@ -177,6 +189,12 @@ func writeSARIF(w io.Writer, r *Report) error {
 
 	results := []sarifResult{}
 	for _, f := range r.Findings {
+		// Code scanning rejects a whole upload if any result lacks a
+		// location; findings with none (input from stdin) are left out.
+		// See Unlocated.
+		if len(f.Locations) == 0 {
+			continue
+		}
 		// A finding from a rule not listed (shouldn't happen) still needs
 		// a rule entry for ruleIndex.
 		addRule(Rule{ID: f.RuleID, Title: f.Title, Severity: f.Severity, Category: f.Category,

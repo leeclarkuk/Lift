@@ -16,7 +16,7 @@ remediation: Remove the binding.
     <testcase name="User/a|b (dev)" classname="lift.LIFT-003" file="manifests/dev.yaml" line="1">
       <skipped message="in baseline"></skipped>
     </testcase>
-    <testcase name="ServiceAccount/ci/builder (ci)" classname="lift.LIFT-003">
+    <testcase name="ServiceAccount/ci/builder (ci)" classname="lift.LIFT-003" file="manifests/ci.yaml" line="4">
       <skipped message="suppressed: build needs it"></skipped>
     </testcase>
   </testsuite>

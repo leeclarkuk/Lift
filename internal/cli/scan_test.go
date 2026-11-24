@@ -292,7 +292,9 @@ func TestRulesCommands(t *testing.T) {
 func TestScanReports(t *testing.T) {
 	dir := t.TempDir()
 	sarif, junit, md := filepath.Join(dir, "lift.sarif"), filepath.Join(dir, "lift.xml"), filepath.Join(dir, "summary.md")
-	out, _, err := run(t, "scan", "-f", scanFixture, "--fail-on", "critical",
+	// From the repository root, as in CI, so SARIF URIs are relative.
+	t.Chdir("../..")
+	out, _, err := run(t, "scan", "-f", "testdata/graph", "--fail-on", "critical",
 		"--report", "sarif="+sarif, "--report", "junit="+junit, "--report", "md="+md)
 	// Reports are written even when the scan fails.
 	if exitCode(err) != ExitFindings || !strings.Contains(out, "SEVERITY") {
@@ -324,7 +326,7 @@ func TestScanReports(t *testing.T) {
 		t.Fatal("no SARIF results")
 	}
 	for _, r := range results {
-		if len(r.Locations) == 0 || !strings.HasPrefix(r.Locations[0].PhysicalLocation.ArtifactLocation.URI, "../../testdata/graph/") {
+		if len(r.Locations) == 0 || !strings.HasPrefix(r.Locations[0].PhysicalLocation.ArtifactLocation.URI, "testdata/graph/") {
 			t.Errorf("%s has no manifest location: %+v", r.RuleID, r.Locations)
 		}
 	}
@@ -334,13 +336,35 @@ func TestScanReports(t *testing.T) {
 		}
 	}
 
-	out, _, err = run(t, "scan", "-f", scanFixture, "-o", "junit")
+	out, _, err = run(t, "scan", "-f", "testdata/graph", "-o", "junit")
 	if err != nil || !strings.HasPrefix(out, "<?xml") {
 		t.Errorf("-o junit: %v", err)
 	}
-	for _, bad := range [][]string{{"--report", "sarif"}, {"--report", "xml=x"}, {"-o", "yaml"}} {
-		if _, _, err := run(t, append([]string{"scan", "-f", scanFixture}, bad...)...); exitCode(err) != ExitError {
+	for _, bad := range [][]string{
+		{"--report", "sarif"}, {"--report", "xml=x"}, {"-o", "yaml"},
+		{"--report", "sarif=" + sarif, "--report", "junit=" + sarif},
+		{"--write-baseline", sarif, "--report", "sarif=" + sarif},
+	} {
+		if _, _, err := run(t, append([]string{"scan", "-f", "testdata/graph"}, bad...)...); exitCode(err) != ExitError {
 			t.Errorf("%v should be a usage error: %v", bad, err)
 		}
+	}
+}
+
+func TestSARIFFromStdinWarns(t *testing.T) {
+	f, err := os.Open(filepath.Join(scanFixture, "direct.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	stdin := os.Stdin
+	os.Stdin = f
+	defer func() { os.Stdin = stdin }()
+	out, errOut, err := run(t, "scan", "-f", "-", "-o", "sarif")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(errOut, "left out of SARIF") || !strings.Contains(out, `"results": []`) {
+		t.Errorf("stderr = %s\nstdout = %s", errOut, out)
 	}
 }

@@ -226,6 +226,24 @@
           "message": {
             "text": "Subject can read secrets in a namespace: ServiceAccount/ci/builder in namespace ci"
           },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "manifests/ci.yaml"
+                },
+                "region": {
+                  "startLine": 4
+                }
+              },
+              "logicalLocations": [
+                {
+                  "name": "RoleBinding/ci/b",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
           "partialFingerprints": {
             "liftFingerprint/v1": "0bdf785464a07bb3"
           },
@@ -245,24 +263,6 @@
             "workloads": [
               "Deployment/ci/build"
             ]
-          }
-        },
-        {
-          "ruleId": "LIFT-035",
-          "ruleIndex": 2,
-          "level": "note",
-          "message": {
-            "text": "Role is not used: ClusterRole/old"
-          },
-          "partialFingerprints": {
-            "liftFingerprint/v1": "bdb9cc9282488f38"
-          },
-          "baselineState": "new",
-          "properties": {
-            "escalated": false,
-            "scope": "cluster",
-            "severity": "info",
-            "target": "ClusterRole/old"
           }
         }
       ]

@@ -3,6 +3,7 @@ package cli
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"time"
@@ -89,8 +90,16 @@ type reportFile struct {
 	format, path string
 }
 
-func parseReports(specs []string) ([]reportFile, error) {
+// parseReports reads --report values. A path may be used once, and not
+// for a baseline file, so no output silently replaces another.
+func parseReports(specs []string, baselines ...string) ([]reportFile, error) {
 	var out []reportFile
+	used := map[string]string{}
+	for _, b := range baselines {
+		if b != "" {
+			used[filepath.Clean(b)] = "the baseline"
+		}
+	}
 	for _, s := range specs {
 		f, p, ok := strings.Cut(s, "=")
 		if !ok || p == "" {
@@ -100,6 +109,10 @@ func parseReports(specs []string) ([]reportFile, error) {
 		if err != nil {
 			return nil, fmt.Errorf("--report: %w", err)
 		}
+		if prev, ok := used[filepath.Clean(p)]; ok {
+			return nil, fmt.Errorf("--report %s: %s is already used for %s", s, p, prev)
+		}
+		used[filepath.Clean(p)] = "the " + format + " report"
 		out = append(out, reportFile{format, p})
 	}
 	return out, nil
@@ -155,7 +168,7 @@ func newScanCommand() *cobra.Command {
 			if err != nil {
 				return fmt.Errorf("--output: %w", err)
 			}
-			files, err := parseReports(reports)
+			files, err := parseReports(reports, baseline, writeBaseline)
 			if err != nil {
 				return err
 			}
@@ -202,6 +215,14 @@ func newScanCommand() *cobra.Command {
 			report.Summarize(resolved)
 
 			opts := output.Options{ShowSuppressed: showSuppressed}
+			sarif := stdoutFormat == output.SARIF
+			for _, f := range files {
+				sarif = sarif || f.format == output.SARIF
+			}
+			if n := report.Unlocated(); sarif && n > 0 {
+				report.Warnings = append(report.Warnings, fmt.Sprintf(
+					"%d findings have no manifest location (input not read from files) and are left out of SARIF", n))
+			}
 			for _, f := range files {
 				if err := writeReportFile(f, report, opts); err != nil {
 					return err

@@ -80,7 +80,7 @@ func failureText(f findings.Finding) string {
 		fmt.Fprintf(&b, "used by: %s\n", strings.Join(f.Workloads, ", "))
 	}
 	for _, l := range f.Locations {
-		fmt.Fprintf(&b, "defined in: %s:%d (%s)\n", relPath(l.File), l.Line, l.Object)
+		fmt.Fprintf(&b, "defined in: %s:%d (%s)\n", displayPath(l.File), l.Line, l.Object)
 	}
 	if f.Remediation != "" {
 		fmt.Fprintf(&b, "\nremediation: %s\n", f.Remediation)
@@ -112,7 +112,7 @@ func writeJUnit(w io.Writer, r *Report) error {
 		for _, f := range byRule[ru.ID] {
 			c := junitCase{Name: f.Target + " (" + scope(f) + ")", ClassName: class}
 			if len(f.Locations) > 0 {
-				c.File, c.Line = relPath(f.Locations[0].File), f.Locations[0].Line
+				c.File, c.Line = displayPath(f.Locations[0].File), f.Locations[0].Line
 			}
 			if r.fails(f) {
 				c.Failure = &junitFailure{Message: f.Title, Type: f.Severity.String(), Text: failureText(f)}
