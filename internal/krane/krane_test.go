@@ -119,7 +119,8 @@ func TestConvert(t *testing.T) {
 		}
 	}
 	all := strings.Join(warnings, "\n")
-	for _, want := range []string{"no-such-rule", "PodSecurityPolicy", `cluster "minikube"`, "whitelist_role_names cannot be carried over"} {
+	for _, want := range []string{"no-such-rule", "PodSecurityPolicy", `cluster "minikube"`, "whitelist_role_names cannot be carried over",
+		"(global): acp:prometheus:operator are suppressed as roles only", "(risky-any-verb-secrets): vault are suppressed as roles only"} {
 		if !strings.Contains(all, want) {
 			t.Errorf("warnings do not mention %q:\n%s", want, all)
 		}

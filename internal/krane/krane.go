@@ -114,7 +114,9 @@ const (
 	roleNames    = "whitelist_role_names"
 )
 
-// Convert turns a Krane whitelist into suppressions. Entries for cluster
+// Convert turns a Krane whitelist into suppressions, for Lift's built-in
+// rules: which rules a name applies to depends on what each reports on, as
+// built in. Entries for cluster
 // are included (Krane names an unnamed cluster "default"); other clusters'
 // are skipped with a warning, as are rules and attributes Lift has no use
 // for.
@@ -196,6 +198,17 @@ func Convert(raw []byte, cluster string) (sups []findings.Suppression, warnings 
 				warnings = append(warnings, fmt.Sprintf("%s: %s reports no findings about %s, so %s cannot be carried over; suppress what it reports instead",
 					reason, strings.Join(lift, ", "), what, key))
 				continue
+			}
+			// Krane also hid the subjects bound to a whitelisted role; a
+			// suppression of the role does not.
+			if key == roleNames && len(targets) > 0 {
+				for _, rule := range lift {
+					if rule == "*" || reports[rule] == subjectNames {
+						warnings = append(warnings, fmt.Sprintf("%s: %s are suppressed as roles only; subjects bound to them are still reported, so suppress those subjects too if Krane hid them",
+							reason, strings.Join(a[key], ", ")))
+						break
+					}
+				}
 			}
 			for _, rule := range apply {
 				for _, t := range targets {

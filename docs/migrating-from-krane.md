@@ -144,11 +144,17 @@ inline tests.
 ## The whitelist
 
 ```sh
-lift krane whitelist config/whitelist.yaml --cluster prod > suppressions.yaml
+lift krane whitelist config/whitelist.yaml --cluster prod > krane-suppressions.yaml
 ```
 
-The command prints `suppressions:` for a `.lift.yaml`, and on stderr every
-entry it couldn't carry over and why. Krane's scopes become:
+The command prints a config holding `suppressions:`, and on stderr every
+entry it couldn't carry over and why. With no `.lift.yaml` yet, rename the
+file to `.lift.yaml`. Otherwise copy its entries under the `suppressions:`
+already there: appending the whole file would give `.lift.yaml` two
+`suppressions:` keys, which Lift refuses. The conversion assumes Lift's
+built-in rules. If you have replaced one with a rule of your own that
+reports on something else, check its suppressions by hand. Krane's scopes
+become:
 
 | Krane | Lift suppression |
 |---|---|
@@ -187,9 +193,10 @@ suppressions:
 Some things don't carry over, and the command says so:
 
 - **A role name doesn't silence findings about subjects.** In Krane,
-  whitelisting a role for a subject rule hid the subjects bound to it. A
-  Lift suppression matches what a finding is about, so suppress those
-  subjects instead (`target: User/alice`, or a glob like
+  whitelisting a role hid the subjects bound to it. A Lift suppression
+  matches what a finding is about, so a whitelisted role becomes a
+  suppression of that role only, with a warning. Suppress those subjects
+  too (`target: User/alice`, or a glob like
   `ServiceAccount/monitoring/*`). Lift may also no longer report them: it
   skips Kubernetes' own system subjects, and roles that EKS, GKE, AKS and
   OpenShift manage, by default.

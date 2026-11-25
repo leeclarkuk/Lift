@@ -48,9 +48,12 @@ func newKraneWhitelistCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "whitelist FILE",
 		Short: "Convert a Krane whitelist (config/whitelist.yaml) into .lift.yaml suppressions",
-		Long: "Prints the suppressions for a .lift.yaml that silence what the Krane whitelist did.\n" +
-			"Entries Lift cannot carry over are listed on stderr. Use - to read stdin.",
-		Example: "  lift krane whitelist config/whitelist.yaml --cluster prod >> .lift.yaml",
+		Long: "Prints the suppressions for a .lift.yaml that silence what the Krane whitelist did,\n" +
+			"for Lift's built-in rules. Entries Lift cannot carry over are listed on stderr.\n" +
+			"Use - to read stdin.\n\n" +
+			"The output is a config of its own: scan with it (--config), or copy its entries\n" +
+			"under suppressions: in an existing .lift.yaml.",
+		Example: "  lift krane whitelist config/whitelist.yaml --cluster prod > krane-suppressions.yaml",
 		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			var raw []byte
@@ -79,6 +82,7 @@ func newKraneWhitelistCommand() *cobra.Command {
 			}
 			out := cmd.OutOrStdout()
 			fmt.Fprintf(out, "# Converted from the Krane whitelist %s (cluster %s) by lift krane whitelist.\n", args[0], cluster)
+			fmt.Fprintln(out, "# To add them to an existing .lift.yaml, copy the entries under its suppressions:.")
 			fmt.Fprintln(out, "# [GSU]*/NAME matches a User, Group or ServiceAccount (in any namespace) named NAME.")
 			_, err = out.Write(b)
 			return err
