@@ -4,7 +4,15 @@ Kubernetes RBAC and effective-access analyser: a single Go binary that finds
 risky permissions and answers "who can *effectively* do X?" — including
 impersonation, escalate/bind, and pod-creation → service-account escalation.
 
-> Status: early development (phase 7 of 8: continuous mode).
+```sh
+lift scan -f ./deploy --fail-on high           # risky access in manifests, charts or a cluster
+lift who-can get secrets -n prod               # who really can, and how
+lift serve --watch                             # a dashboard that keeps up with the cluster
+```
+
+**Guides:** [Writing rules](docs/writing-rules.md) ·
+[Migrating from Krane](docs/migrating-from-krane.md) ·
+[Helm chart values](charts/lift/values.yaml)
 
 ## Build
 
@@ -164,8 +172,8 @@ lift serve -f ./manifests           # any input, as for scan
   its findings.
 - **Rules**: what each rule checks and how many findings it has.
 
-**Reload** reads the input, `.lift.yaml` and the rules again. Continuous updates
-from a cluster come in a later version.
+**Reload** reads the input, `.lift.yaml` and the rules again. To keep up with a
+cluster by itself, see [Continuous mode](#continuous-mode).
 
 ### Signing in
 
@@ -411,19 +419,24 @@ rules:
 A rule with the id of a built-in rule replaces it; `{id: LIFT-006, disabled: true}`
 turns one off.
 
-| Target | Evaluates | CEL variables |
-|--------|-----------|---------------|
-| `effective` | each subject's access, including escalation | `subject`, `scope`, `grants`, `escalated`, `reaches`, `workloads`, `params`; `can(verb, resource[, ns])`, `canReach(subject)` |
-| `direct` | the same, plain RBAC grants only | as above |
-| `role` | each rule in each Role / ClusterRole | `role`, `rule`, `params` |
-| `binding` | each RoleBinding / ClusterRoleBinding (`when` only) | `binding`, `params` |
-
 ```sh
 lift rules list [--rules ./policy]     # rules a scan would use
 lift rules test ./policy               # run inline tests; exit 1 on failure
-lift rules test                        # test built-in and configured rules
 lift rules lint ./policy               # parse, validate and compile
 ```
+
+[Writing rules](docs/writing-rules.md) covers targets, matching, scopes,
+every CEL variable and function, and tests.
+
+## Coming from Krane
+
+```sh
+lift krane rules                                            # which Lift rules replace Krane's
+lift krane whitelist config/whitelist.yaml --cluster prod   # its whitelist as .lift.yaml suppressions
+```
+
+[Migrating from Krane](docs/migrating-from-krane.md) maps commands, rules
+and the whitelist, and explains what Lift reports differently.
 
 ## Exit codes
 
