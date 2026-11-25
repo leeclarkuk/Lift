@@ -44,6 +44,9 @@ archives:
     files: [LICENSE]
 checksum:
   name_template: checksums.txt
+release:
+  # Tags such as v0.2.0-rc.1 are GitHub prereleases, not the latest release.
+  prerelease: auto
 # Multi-platform images on distroless, from the release binaries.
 dockers_v2:
   - id: lift
