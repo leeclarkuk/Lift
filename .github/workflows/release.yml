@@ -2,16 +2,27 @@ name: release
 on:
   push:
     tags: ["v*"]
-permissions:
-  contents: write
-  packages: write # images and the Helm chart, on ghcr.io
+permissions: {} # each job asks for what it needs
 jobs:
   goreleaser:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      packages: write # images, on ghcr.io
     steps:
+      # Image tags cannot hold "+", so a tag with build metadata would fail
+      # half-way through publishing. Refuse it before anything is published.
+      - name: Check the tag
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          case "$TAG" in
+            *+*) echo "::error::$TAG has build metadata (+), which cannot be released; see docs/releasing.md"; exit 1 ;;
+          esac
       - uses: actions/checkout@v5
         with:
           fetch-depth: 0
+          persist-credentials: false
       - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
@@ -29,10 +40,25 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
       - uses: goreleaser/goreleaser-action@v6
         with:
-          version: "~> v2"
+          # The version docs/releasing.md checks with; bump both together.
+          version: v2.20.3
           args: release --clean
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  # A job of its own, so that if the push fails it can be re-run alone,
+  # without publishing the release again, and so that krew does not wait
+  # on it.
+  chart:
+    needs: goreleaser
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write # the chart, on ghcr.io
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
       - uses: azure/setup-helm@v4
       - name: Publish the Helm chart
         env:
@@ -44,3 +70,40 @@ jobs:
           helm package charts/lift --version "$version" --app-version "$version" -d dist/chart
           echo "$REGISTRY_PASSWORD" | helm registry login ghcr.io -u "$REGISTRY_USER" --password-stdin
           helm push "dist/chart/lift-$version.tgz" oci://ghcr.io/leeclarkuk/charts
+
+  # Opens a pull request on kubernetes-sigs/krew-index that updates the
+  # plugin to this release, from .krew.yaml and the release's archives.
+  #
+  # The first version is submitted by hand (see docs/releasing.md): the bot
+  # would open it as a plain version bump, so this runs only once the
+  # repository variable KREW_INDEXED is "true".
+  #
+  # Prereleases (tags with a "-", which GoReleaser marks as such) are
+  # skipped here: the bot would refuse them with an error, failing the run.
+  # Tags with build metadata ("+") are refused above, so "-" always starts
+  # a prerelease part.
+  #
+  # A job of its own, so that it can be re-run alone, with a read-only
+  # token and no stored credentials.
+  krew:
+    needs: goreleaser
+    if: ${{ vars.KREW_INDEXED == 'true' && !contains(github.ref_name, '-') }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      # krew-release-bot v0.0.50, by digest: it writes the manifest that
+      # krew-index serves under this plugin's name, so the code must not be
+      # able to change under a tag. Its default command is
+      # "krew-release-bot action", which reads .krew.yaml from the
+      # workspace. docs/releasing.md names the same digest; bump both
+      # together (docker buildx imagetools inspect IMAGE:TAG).
+      - name: Update the kubectl plugin in krew-index
+        uses: docker://ghcr.io/rajatjindal/krew-release-bot@sha256:6932be48286bacb7a7e45d375ded48a97e7edc36959cd693473b8d08730d62ba
+        env:
+          # For its prerelease lookup: unauthenticated, it would share the
+          # runner IP's small API rate limit.
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

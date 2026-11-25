@@ -69,7 +69,7 @@ lift snapshot --context prod -o json        # what Lift understood from the inpu
 `kubectl-lift` is the same tool as a kubectl plugin:
 
 ```sh
-kubectl krew install lift          # once it is in krew-index; or put bin/kubectl-lift on PATH
+kubectl krew install lift          # once it is in krew-index (see docs/releasing.md); or put bin/kubectl-lift on PATH
 kubectl lift who-can get secrets -n prod
 kubectl lift explain sa/ci/deployer
 kubectl lift scan --fail-on high
