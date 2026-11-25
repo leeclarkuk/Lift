@@ -8,7 +8,7 @@ LDFLAGS := -s -w \
 	-X $(PKG)/internal/version.Commit=$(COMMIT) \
 	-X $(PKG)/internal/version.Date=$(DATE)
 
-.PHONY: all build ui ui-test test lint fmt tidy clean image chart e2e
+.PHONY: all build ui ui-test test lint actionlint fmt tidy clean image chart e2e
 
 all: lint test ui build
 
@@ -41,6 +41,11 @@ chart:
 
 lint:
 	golangci-lint run
+
+# Checks .github/workflows with the image CI uses, by the same digest.
+actionlint:
+	docker run --rm -v "$(CURDIR):/repo:ro" -w /repo \
+		rhysd/actionlint@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667 -color
 
 fmt:
 	gofmt -s -w .
