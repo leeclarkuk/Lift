@@ -3,7 +3,7 @@ package graph
 import (
 	"strings"
 
-	"github.com/leeclarkuk/Lift/internal/model"
+	"github.com/leeclarkuk/Lift/pkg/model"
 )
 
 // Request is an access question: can someone perform Verb on this resource?

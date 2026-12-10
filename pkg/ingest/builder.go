@@ -12,7 +12,7 @@ import (
 	rbacv1 "k8s.io/api/rbac/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
-	"github.com/leeclarkuk/Lift/internal/model"
+	"github.com/leeclarkuk/Lift/pkg/model"
 )
 
 // Options control how objects are normalised.

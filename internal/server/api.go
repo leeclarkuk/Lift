@@ -10,12 +10,12 @@ import (
 
 	"github.com/leeclarkuk/Lift/internal/analysis"
 	"github.com/leeclarkuk/Lift/internal/findings"
-	"github.com/leeclarkuk/Lift/internal/graph"
 	"github.com/leeclarkuk/Lift/internal/history"
-	"github.com/leeclarkuk/Lift/internal/model"
 	"github.com/leeclarkuk/Lift/internal/output"
 	"github.com/leeclarkuk/Lift/internal/rules"
 	"github.com/leeclarkuk/Lift/internal/version"
+	"github.com/leeclarkuk/Lift/pkg/graph"
+	"github.com/leeclarkuk/Lift/pkg/model"
 )
 
 func (s *Server) handleMe(w http.ResponseWriter, r *http.Request) {

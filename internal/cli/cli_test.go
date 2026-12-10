@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/leeclarkuk/Lift/internal/model"
+	"github.com/leeclarkuk/Lift/pkg/model"
 )
 
 func run(t *testing.T, args ...string) (string, string, error) {

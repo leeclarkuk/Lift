@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/leeclarkuk/Lift/internal/model"
+	"github.com/leeclarkuk/Lift/pkg/model"
 )
 
 const fixtures = "../../testdata/ingest/"

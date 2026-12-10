@@ -5,7 +5,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/leeclarkuk/Lift/internal/model"
+	"github.com/leeclarkuk/Lift/pkg/model"
 )
 
 // StepKind classifies one hop in an access path.

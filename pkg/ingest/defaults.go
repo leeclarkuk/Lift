@@ -6,7 +6,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/leeclarkuk/Lift/internal/model"
+	"github.com/leeclarkuk/Lift/pkg/model"
 )
 
 //go:embed defaults.yaml

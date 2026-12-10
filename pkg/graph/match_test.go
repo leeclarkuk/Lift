@@ -3,7 +3,7 @@ package graph
 import (
 	"testing"
 
-	"github.com/leeclarkuk/Lift/internal/model"
+	"github.com/leeclarkuk/Lift/pkg/model"
 )
 
 func TestRuleCovers(t *testing.T) {
