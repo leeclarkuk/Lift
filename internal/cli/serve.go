@@ -20,14 +20,14 @@ import (
 	"github.com/leeclarkuk/Lift/internal/analysis"
 	"github.com/leeclarkuk/Lift/internal/findings"
 	"github.com/leeclarkuk/Lift/internal/history"
-	"github.com/leeclarkuk/Lift/internal/ingest"
 	"github.com/leeclarkuk/Lift/internal/metrics"
-	"github.com/leeclarkuk/Lift/internal/model"
 	"github.com/leeclarkuk/Lift/internal/monitor"
 	"github.com/leeclarkuk/Lift/internal/notify"
 	"github.com/leeclarkuk/Lift/internal/server"
 	"github.com/leeclarkuk/Lift/internal/server/ui"
 	"github.com/leeclarkuk/Lift/internal/watch"
+	"github.com/leeclarkuk/Lift/pkg/ingest"
+	"github.com/leeclarkuk/Lift/pkg/model"
 )
 
 type serveFlags struct {

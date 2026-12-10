@@ -13,9 +13,9 @@ import (
 	"time"
 
 	"github.com/leeclarkuk/Lift/internal/analysis"
-	"github.com/leeclarkuk/Lift/internal/ingest"
 	"github.com/leeclarkuk/Lift/internal/rules"
 	"github.com/leeclarkuk/Lift/internal/server/ui"
+	"github.com/leeclarkuk/Lift/pkg/ingest"
 )
 
 // fixtureLoader analyses testdata/graph with the built-in rules.

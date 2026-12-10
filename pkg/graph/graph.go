@@ -12,7 +12,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
 
-	"github.com/leeclarkuk/Lift/internal/model"
+	"github.com/leeclarkuk/Lift/pkg/model"
 )
 
 // Well-known built-in subjects.

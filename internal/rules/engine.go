@@ -10,8 +10,8 @@ import (
 	"cel.dev/cel-go/common/types/ref"
 
 	"github.com/leeclarkuk/Lift/internal/findings"
-	"github.com/leeclarkuk/Lift/internal/graph"
-	"github.com/leeclarkuk/Lift/internal/model"
+	"github.com/leeclarkuk/Lift/pkg/graph"
+	"github.com/leeclarkuk/Lift/pkg/model"
 )
 
 // maxPaths is how many explanation paths a finding carries.

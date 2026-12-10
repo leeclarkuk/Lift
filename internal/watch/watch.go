@@ -19,8 +19,8 @@ import (
 	"k8s.io/client-go/dynamic/dynamicinformer"
 	"k8s.io/client-go/tools/cache"
 
-	"github.com/leeclarkuk/Lift/internal/ingest"
-	"github.com/leeclarkuk/Lift/internal/model"
+	"github.com/leeclarkuk/Lift/pkg/ingest"
+	"github.com/leeclarkuk/Lift/pkg/model"
 )
 
 // Watcher follows a cluster. Create one with New, then Start it.

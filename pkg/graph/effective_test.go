@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/leeclarkuk/Lift/internal/ingest"
-	"github.com/leeclarkuk/Lift/internal/model"
+	"github.com/leeclarkuk/Lift/pkg/ingest"
+	"github.com/leeclarkuk/Lift/pkg/model"
 )
 
 var update = flag.Bool("update", false, "rewrite golden files")
@@ -310,7 +310,7 @@ func TestEffectiveGolden(t *testing.T) {
 		}
 		want, err := os.ReadFile(golden)
 		if err != nil {
-			t.Fatalf("%v (run go test ./internal/graph -update)", err)
+			t.Fatalf("%v (run go test ./pkg/graph -update)", err)
 		}
 		if strings.TrimSpace(string(want)) != string(got) {
 			t.Errorf("%s differs from %s (run with -update and review the diff)", s, golden)

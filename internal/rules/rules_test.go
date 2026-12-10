@@ -8,8 +8,8 @@ import (
 	"testing"
 
 	"github.com/leeclarkuk/Lift/internal/findings"
-	"github.com/leeclarkuk/Lift/internal/graph"
-	"github.com/leeclarkuk/Lift/internal/ingest"
+	"github.com/leeclarkuk/Lift/pkg/graph"
+	"github.com/leeclarkuk/Lift/pkg/ingest"
 )
 
 func TestParseRejectsBadRules(t *testing.T) {

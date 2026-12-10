@@ -10,8 +10,8 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/leeclarkuk/Lift/internal/graph"
-	"github.com/leeclarkuk/Lift/internal/model"
+	"github.com/leeclarkuk/Lift/pkg/graph"
+	"github.com/leeclarkuk/Lift/pkg/model"
 )
 
 // parseResource is graph.ParseResource; kept as a name for the CLI tests.

@@ -5,8 +5,8 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/leeclarkuk/Lift/internal/graph"
-	"github.com/leeclarkuk/Lift/internal/ingest"
+	"github.com/leeclarkuk/Lift/pkg/graph"
+	"github.com/leeclarkuk/Lift/pkg/ingest"
 )
 
 // TestResult is the outcome of one inline rule test.

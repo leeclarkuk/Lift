@@ -17,8 +17,8 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
 
-	"github.com/leeclarkuk/Lift/internal/ingest"
 	"github.com/leeclarkuk/Lift/internal/notify"
+	"github.com/leeclarkuk/Lift/pkg/ingest"
 )
 
 // TestWatchE2E runs lift serve --watch against the cluster of the

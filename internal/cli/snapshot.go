@@ -10,8 +10,8 @@ import (
 	"github.com/spf13/cobra"
 	"sigs.k8s.io/yaml"
 
-	"github.com/leeclarkuk/Lift/internal/ingest"
-	"github.com/leeclarkuk/Lift/internal/model"
+	"github.com/leeclarkuk/Lift/pkg/ingest"
+	"github.com/leeclarkuk/Lift/pkg/model"
 )
 
 // sourceFlags select the input: manifest files, Helm charts and

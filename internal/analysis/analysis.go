@@ -7,11 +7,11 @@ import (
 	"time"
 
 	"github.com/leeclarkuk/Lift/internal/findings"
-	"github.com/leeclarkuk/Lift/internal/graph"
-	"github.com/leeclarkuk/Lift/internal/model"
 	"github.com/leeclarkuk/Lift/internal/output"
 	"github.com/leeclarkuk/Lift/internal/rules"
 	"github.com/leeclarkuk/Lift/internal/version"
+	"github.com/leeclarkuk/Lift/pkg/graph"
+	"github.com/leeclarkuk/Lift/pkg/model"
 )
 
 // Result is one analysed snapshot.

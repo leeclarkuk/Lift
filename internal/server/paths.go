@@ -5,7 +5,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/leeclarkuk/Lift/internal/graph"
+	"github.com/leeclarkuk/Lift/pkg/graph"
 )
 
 // pathNode and pathEdge describe a subject's access paths as a graph:
