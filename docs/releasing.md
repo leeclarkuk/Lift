@@ -98,8 +98,9 @@ repository variable `KREW_INDEXED` is `true`. Until then the run shows the
      `internal/cli/inputs_test.go`.
    - In `.goreleaser.yaml`, change the build's `main` and `binary` and the
      archive's `name_template`.
-   - In `.krew.yaml`, change `metadata.name`, every archive URL, every
-     `bin:`, and the commands in the description.
+   - In `.krew.yaml`, change `metadata.name`, every archive URL and every
+     `bin:`. Keep usage examples out of the description: krew's guidelines
+     don't allow them, and the README has them.
    - Change the `go build` lines in the `Makefile` and
      `.github/workflows/ci.yml`, and the `kubectl lift` line in `ci.yml`'s
      e2e job.
