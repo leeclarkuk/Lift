@@ -96,6 +96,13 @@ lift serve --watch                             # a dashboard that keeps up with 
 The latest release is
 [v0.2.0](https://github.com/leeclarkuk/Lift/releases/latest).
 
+On macOS, with Homebrew:
+
+```sh
+brew install leeclarkuk/tap/lift            # lift
+brew install leeclarkuk/tap/kubectl-lift    # kubectl lift
+```
+
 | What | Where |
 | --- | --- |
 | `lift` and `kubectl-lift` binaries for Linux, macOS and Windows (amd64, arm64) | the [releases page](https://github.com/leeclarkuk/Lift/releases), with `checksums.txt` |

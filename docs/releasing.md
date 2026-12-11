@@ -12,16 +12,21 @@ git tag v0.1.0 && git push origin v0.1.0
 | `lift` and `kubectl-lift` archives for Linux, macOS and Windows (amd64, arm64), with `checksums.txt` | the GitHub release, by GoReleaser |
 | the container image, for linux/amd64 and arm64 | `ghcr.io/leeclarkuk/lift:VERSION`, and `latest` for releases that aren't prereleases |
 | the Helm chart | `oci://ghcr.io/leeclarkuk/charts/lift` |
+| Homebrew casks `lift` and `kubectl-lift`, for releases that aren't prereleases | `Casks/` in [leeclarkuk/homebrew-tap](https://github.com/leeclarkuk/homebrew-tap), by GoReleaser |
 | the kubectl plugin | a pull request on [krew-index](https://github.com/kubernetes-sigs/krew-index), by [krew-release-bot](https://github.com/rajatjindal/krew-release-bot) |
 
 A tag with a `-`, such as `v0.2.0-rc.1`, is a prerelease. GoReleaser marks
 its GitHub release as one, so it doesn't become the latest release. It gets
-an image (but not `latest`) and a chart, and isn't sent to krew: the
-workflow skips the krew job for it. Tags with build metadata, such as
+an image (but not `latest`) and a chart. It isn't sent to krew (the
+workflow skips the krew job for it), and the tap isn't updated. Tags with build metadata, such as
 `v1.2.0+build.7`, can't be released, because image tags can't hold a `+`:
 the workflow refuses them before publishing anything.
 
-GoReleaser publishes the release and the images in the `goreleaser` job.
+GoReleaser publishes the release, the images and the casks in the
+`goreleaser` job. It pushes the casks over SSH with a deploy key that can
+write only to the tap: the private half is the `HOMEBREW_TAP_DEPLOY_KEY`
+secret in this repository, and the public half is a deploy key with write
+access on the tap.
 The chart and the krew update then run in jobs of their own (`chart` and
 `krew`). If one of those fails, re-run just that job, not the whole run,
 which would try to publish the release again.

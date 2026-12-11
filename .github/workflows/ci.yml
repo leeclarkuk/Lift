@@ -131,6 +131,31 @@ jobs:
           name: playwright-traces
           path: web/test-results
           retention-days: 7
+  goreleaser:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      # Checks the release config and builds the archives and casks a tag
+      # would publish, without publishing anything. The UI build and the
+      # images are left out to keep it quick; the ui job covers the UI.
+      - uses: goreleaser/goreleaser-action@v7
+        with:
+          version: v2.20.3
+          args: check
+      - uses: goreleaser/goreleaser-action@v7
+        with:
+          version: v2.20.3
+          args: release --snapshot --clean --skip=before,docker
+        env:
+          HOMEBREW_TAP_DEPLOY_KEY: ""
+      - name: Show the casks
+        run: find dist -name '*.rb' -exec cat {} +
+
   lint:
     runs-on: ubuntu-latest
     steps:

@@ -47,6 +47,46 @@ checksum:
 release:
   # Tags such as v0.2.0-rc.1 are GitHub prereleases, not the latest release.
   prerelease: auto
+# Casks in leeclarkuk/homebrew-tap, pushed over SSH with a deploy key that
+# can write only to that repository. Prereleases are skipped.
+homebrew_casks:
+  - name: lift
+    ids: [lift]
+    binaries: [lift]
+    homepage: https://github.com/leeclarkuk/Lift
+    description: Find risky Kubernetes RBAC and who can effectively do what
+    directory: Casks
+    skip_upload: auto
+    commit_msg_template: "lift {{ .Tag }}"
+    commit_author: &tap_author
+      name: Lee Clark
+      email: 279765421+leeclarkuk@users.noreply.github.com
+    repository: &tap
+      owner: leeclarkuk
+      name: homebrew-tap
+      branch: main
+      git:
+        url: git@github.com:leeclarkuk/homebrew-tap.git
+        private_key: "{{ .Env.HOMEBREW_TAP_DEPLOY_KEY }}"
+    hooks:
+      pre:
+        # The binaries aren't signed, so macOS would refuse to run them.
+        install_steps: |
+          run "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "{{ .StagedPath }}/lift"]
+  - name: kubectl-lift
+    ids: [kubectl-lift]
+    binaries: [kubectl-lift]
+    homepage: https://github.com/leeclarkuk/Lift
+    description: kubectl plugin for Lift, run as kubectl lift
+    directory: Casks
+    skip_upload: auto
+    commit_msg_template: "kubectl-lift {{ .Tag }}"
+    commit_author: *tap_author
+    repository: *tap
+    hooks:
+      pre:
+        install_steps: |
+          run "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "{{ .StagedPath }}/kubectl-lift"]
 # Multi-platform images on distroless, from the release binaries.
 dockers_v2:
   - id: lift
