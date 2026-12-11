@@ -1,8 +1,85 @@
 # Lift
 
-Kubernetes RBAC and effective-access analyser: a single Go binary that finds
-risky permissions and answers "who can *effectively* do X?" — including
-impersonation, escalate/bind, and pod-creation → service-account escalation.
+Lift works out who can *really* do what in a Kubernetes cluster. It reads
+RBAC from a live cluster or from manifests, Helm charts and kustomizations,
+and follows the ways one identity can become another: impersonation,
+running a pod as a service account, `bind` and `escalate`, reading token
+secrets and more. Then it tells you who is effectively an admin, which
+permissions are risky, and the exact chain of bindings that makes it so.
+
+It is a single Go binary, a kubectl plugin, a web dashboard that can watch
+a cluster and send alerts, and a CI gate.
+
+## Why
+
+RBAC is usually reviewed one binding at a time, and each binding on its
+own often looks harmless. Take
+[testdata/e2e/rbac.yaml](testdata/e2e/rbac.yaml):
+
+- the `deployer` service account in `lift-e2e` is bound to `cluster-admin`,
+  because a deploy pipeline needs it;
+- a developer, `lift-e2e-dev`, gets the built-in `edit` role in the same
+  namespace, which sounds modest.
+
+`edit` lets you impersonate service accounts in its namespace, so the
+developer can act as `deployer`, and `deployer` can do anything. `kubectl
+auth can-i delete nodes --as lift-e2e-dev` says no, because it only checks
+direct permissions. Lift says yes, and shows the chain:
+
+```
+$ lift can user/lift-e2e-dev delete nodes -f testdata/e2e/rbac.yaml
+yes: User/lift-e2e-dev can delete nodes cluster-wide
+
+1. [escalation] ⇒[impersonate in lift-e2e] ServiceAccount/lift-e2e/deployer → ClusterRoleBinding/lift-e2e-deployer-admin → ClusterRole/cluster-admin
+   impersonate is possible because of: RoleBinding/lift-e2e/dev-edit → ClusterRole/edit
+```
+
+Ask the question the other way round, and the developer turns up as a
+cluster admin:
+
+```
+$ lift who-can '*' '*' -f testdata/e2e/rbac.yaml
+Subjects that can * all resources cluster-wide:
+
+SUBJECT                           ACCESS      SHORTEST PATH
+Group/system:masters              direct      system:masters is unconditionally authorized
+ServiceAccount/lift-e2e/deployer  direct      ClusterRoleBinding/lift-e2e-deployer-admin → ClusterRole/cluster-admin
+User/lift-e2e-dev                 escalation  ⇒[impersonate in lift-e2e] ServiceAccount/lift-e2e/deployer → ClusterRoleBinding/lift-e2e-deployer-admin → ClusterRole/cluster-admin
+```
+
+And `lift scan` turns it into findings you can fail a build on:
+
+```
+$ lift scan -f testdata/e2e/rbac.yaml --fail-on high
+SEVERITY  RULE      TARGET                            SCOPE    FINDING
+CRITICAL  LIFT-001  User/lift-e2e-dev                 cluster  Subject is effectively a cluster admin [escalation]
+                                                                 ⇒[impersonate in lift-e2e] ServiceAccount/lift-e2e/deployer → ClusterRoleBinding/lift-e2e-deployer-admin → ClusterRole/cluster-admin
+CRITICAL  LIFT-019  ServiceAccount/lift-e2e/deployer  cluster  Workload runs as a cluster admin
+                                                                 ClusterRoleBinding/lift-e2e-deployer-admin → ClusterRole/cluster-admin
+                                                                 used by Deployment/lift-e2e/api
+
+2 findings (2 critical).
+warning: assumed Kubernetes' built-in definitions of ClusterRole cluster-admin, edit, which the input binds but does not define
+2 findings at or above high
+```
+
+It exits 2, so the pipeline stops.
+
+## What it does
+
+- **`lift scan`** checks RBAC against 31 built-in risk rules, plus any you
+  write in YAML and CEL. Output as a table, JSON, SARIF (alerts on the pull
+  request's diff), JUnit or Markdown, with baselines and suppressions.
+- **`lift who-can`**, **`lift can`** and **`lift explain`** answer access
+  questions, including access gained by escalation, each with its path.
+- **`lift serve`** is a dashboard: findings, who-can, a resource by verb
+  matrix for every subject, and a graph of access paths. With `--watch` it
+  follows a cluster as it changes, sends Slack or webhook alerts when
+  findings appear or go away, and exports Prometheus metrics.
+- **`kubectl lift`** is the same tool as a kubectl plugin.
+- **In CI**, a GitHub Action and a pre-commit hook run `lift scan` on your
+  manifests.
+- **`lift krane`** helps you move from appvia/krane.
 
 ```sh
 lift scan -f ./deploy --fail-on high           # risky access in manifests, charts or a cluster
@@ -14,13 +91,27 @@ lift serve --watch                             # a dashboard that keeps up with 
 [Migrating from Krane](docs/migrating-from-krane.md) ·
 [Helm chart values](charts/lift/values.yaml)
 
-## Build
+## Install
+
+The latest release is
+[v0.2.0](https://github.com/leeclarkuk/Lift/releases/latest).
+
+| What | Where |
+| --- | --- |
+| `lift` and `kubectl-lift` binaries for Linux, macOS and Windows (amd64, arm64) | the [releases page](https://github.com/leeclarkuk/Lift/releases), with `checksums.txt` |
+| Container image | `ghcr.io/leeclarkuk/lift` |
+| Helm chart, to run the dashboard in a cluster | `oci://ghcr.io/leeclarkuk/charts/lift` (see [In the cluster](#in-the-cluster-the-helm-chart)) |
+| kubectl plugin through krew | submitted to krew-index, not yet merged; until then, put `kubectl-lift` from a release on your `PATH` |
+
+From source, with Go:
 
 ```sh
-make ui build     # → bin/lift and bin/kubectl-lift, with the dashboard UI (needs Node.js)
-make build        # without Node.js: the same, but `lift serve` serves only its API
-make test
+go install github.com/leeclarkuk/Lift/cmd/lift@latest
 ```
+
+A `go install` build has no dashboard UI, so `lift serve` serves only its
+API. The release binaries and the image include it. See [Build](#build) to
+build it yourself.
 
 ## Input
 
@@ -316,8 +407,8 @@ kubectl -n lift port-forward svc/lift 8080:80    # then sign in with a Kubernete
 The chart runs the distroless image `ghcr.io/leeclarkuk/lift` (also
 `docker build .` from source) as a non-root user, with a read-only root
 filesystem and no capabilities, in watch mode with metrics. Its ClusterRole
-only reads: RBAC objects, namespaces, service accounts and workloads — no
-secrets — plus, for Kubernetes sign-in, creating token and access reviews.
+only reads RBAC objects, namespaces, service accounts and workloads (no
+secrets). For Kubernetes sign-in it can also create token and access reviews.
 A NetworkPolicy admits traffic only to the dashboard and metrics ports
 (`networkPolicy.dashboardFrom`, `networkPolicy.metricsFrom` narrow it), and
 `metrics.serviceMonitor.enabled` adds a Prometheus Operator ServiceMonitor.
@@ -445,3 +536,18 @@ and the whitelist, and explains what Lift reports differently.
 | 0 | success |
 | 1 | usage or runtime error |
 | 2 | `lift scan`: unsuppressed findings at or above `--fail-on` (only new ones when `--baseline` is given) |
+
+## Build
+
+```sh
+make ui build     # bin/lift and bin/kubectl-lift, with the dashboard UI (needs Node.js)
+make build        # without Node.js: the same, but `lift serve` serves only its API
+make test
+```
+
+Releases are made by pushing a tag; [docs/releasing.md](docs/releasing.md)
+covers what gets published and where.
+
+## Licence
+
+[Apache 2.0](LICENSE)
